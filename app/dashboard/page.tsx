@@ -10,6 +10,7 @@ import { useAlerts } from "@/lib/alerts";
 import { useBusiness } from "@/lib/business-context";
 import { type Booking, isBlock, todayStr, useBookings, useFmt } from "./booking-drawers";
 import { Avatar, Icon, StatusPill, phone, rupeesShort, timeAgo } from "./ui";
+import { WhoCame } from "./who-came";
 
 type Insights = {
   totals: { bookings: number; revenue_minor: number; no_shows: number; no_show_rate: number };
@@ -150,6 +151,8 @@ export default function HomePage() {
       </div>
 
       <SetupCard steps={steps} />
+
+      <WhoCame onChange={load} />
 
       <div className="kpis">
         <Kpi

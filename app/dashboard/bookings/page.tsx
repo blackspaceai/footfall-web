@@ -1,17 +1,18 @@
 "use client";
 
 /* The day's ledger: every booking — by the AI or by you — with filters,
-   search and one-click done / no-show. Open a row for everything else. */
+   search and one-click came / didn't come. Open a row for everything else. */
 
 import { useCallback, useEffect, useState } from "react";
 import { api, rupees } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
 import { type Booking, isBlock, todayStr, useBookings, useFmt } from "../booking-drawers";
 import { Avatar, Icon, StatusPill, phone } from "../ui";
+import { type FollowUp, FollowUpNote, markBooking, sendsAt } from "../who-came";
 
 const FILTERS = [
   { key: "all", label: "All" },
-  { key: "confirmed", label: "Upcoming" },
+  { key: "confirmed", label: "Booked" },
   { key: "completed", label: "Completed" },
   { key: "no_show", label: "No-show" },
   { key: "cancelled", label: "Cancelled" },
@@ -32,17 +33,21 @@ export default function BookingsPage() {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
   const [q, setQ] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const [missed, setMissed] = useState<{ booking: Booking; followUp: FollowUp; sendAt: string } | null>(null);
 
   const load = useCallback(() => {
     if (!business) return;
     api<Booking[]>(`businesses/${business.id}/bookings?on=${date}`).then((r) => setRows(r.filter((b) => !isBlock(b))));
   }, [business, date]);
   useEffect(load, [load, version]);
+  useEffect(() => setMissed(null), [date]);
 
-  async function patch(id: string, body: object) {
+  async function mark(booking: Booking, status: string) {
     setErr(null);
+    setMissed(null);
     try {
-      await api(`bookings/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+      const followUp = await markBooking(booking.id, status);
+      if (status === "no_show") setMissed({ booking, followUp, sendAt: sendsAt() });
       load();
     } catch (e) {
       setErr((e as Error).message);
@@ -111,6 +116,16 @@ export default function BookingsPage() {
       </div>
 
       {err && <p style={{ color: "var(--danger)", fontSize: 13 }}>{err}</p>}
+      {missed && (
+        <div className="note" role="status">
+          <span className="grow">
+            <FollowUpNote {...missed} />
+          </span>
+          <button className="btn ghost sm" onClick={() => mark(missed.booking, "confirmed")}>
+            Undo
+          </button>
+        </div>
+      )}
 
       <div className="card flush">
         {rows === null ? (
@@ -163,16 +178,16 @@ export default function BookingsPage() {
                   <td style={{ textAlign: "right", whiteSpace: "nowrap" }} onClick={(e) => e.stopPropagation()}>
                     {b.status === "confirmed" && (
                       <span className="row" style={{ justifyContent: "flex-end", gap: 6, flexWrap: "nowrap" }}>
-                        <button className="btn ghost sm" onClick={() => patch(b.id, { status: "completed" })}>
-                          <Icon name="check" size={15} /> Done
+                        <button className="btn ghost sm" onClick={() => mark(b, "completed")}>
+                          <Icon name="check" size={15} /> Came
                         </button>
-                        <button className="btn ghost sm" onClick={() => patch(b.id, { status: "no_show" })}>
-                          No-show
+                        <button className="btn ghost sm" onClick={() => mark(b, "no_show")}>
+                          Didn&apos;t come
                         </button>
                       </span>
                     )}
                     {(b.status === "completed" || b.status === "no_show") && (
-                      <button className="btn ghost sm" onClick={() => patch(b.id, { status: "confirmed" })}>
+                      <button className="btn ghost sm" onClick={() => mark(b, "confirmed")}>
                         Reopen
                       </button>
                     )}

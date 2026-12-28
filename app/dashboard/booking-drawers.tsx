@@ -8,6 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { api, rupees } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
 import { Avatar, Drawer, StatusPill, phone } from "./ui";
+import { type FollowUp, FollowUpNote, markBooking, sendsAt } from "./who-came";
 
 export type Booking = {
   id: string;
@@ -246,6 +247,7 @@ function BookingDrawer({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [missed, setMissed] = useState<{ followUp: FollowUp; sendAt: string } | null>(null);
   const live = booking.status === "confirmed";
 
   async function patch(body: Record<string, unknown>) {
@@ -260,6 +262,17 @@ function BookingDrawer({
     }
   }
 
+  async function didntCome() {
+    setBusy(true);
+    setErr(null);
+    try {
+      setMissed({ followUp: await markBooking(booking.id, "no_show"), sendAt: sendsAt() });
+    } catch (ex) {
+      setErr((ex as Error).message);
+    }
+    setBusy(false);
+  }
+
   function save() {
     const body: Record<string, unknown> = {};
     if (time !== startHM || day !== date) {
@@ -272,6 +285,36 @@ function BookingDrawer({
   }
 
   const customer = booking.customer_name ?? booking.customer_phone;
+  if (missed)
+    return (
+      <Drawer
+        title={`${customer} didn’t come`}
+        sub={
+          <>
+            {booking.service_name} · {fmt.day(date)}, {fmt.time(booking.start_ts)}
+          </>
+        }
+        onClose={onDone}
+        footer={
+          <>
+            <button className="btn ghost" disabled={busy} onClick={() => patch({ status: "confirmed" })}>
+              Undo
+            </button>
+            <span className="spacer" />
+            <button className="btn" onClick={onDone}>
+              OK
+            </button>
+          </>
+        }
+      >
+        <p className="note" role="status">
+          <span>
+            <FollowUpNote booking={booking} {...missed} />
+          </span>
+        </p>
+        {err && <p className="err">{err}</p>}
+      </Drawer>
+    );
   return (
     <Drawer
       title={block ? "Blocked time" : booking.service_name}
@@ -326,10 +369,10 @@ function BookingDrawer({
       {live && !block && (
         <div className="row">
           <button className="btn ghost sm" disabled={busy} onClick={() => patch({ status: "completed" })}>
-            Mark completed
+            Came
           </button>
-          <button className="btn ghost sm" disabled={busy} onClick={() => patch({ status: "no_show" })}>
-            Mark no-show
+          <button className="btn ghost sm" disabled={busy} onClick={didntCome}>
+            Didn&apos;t come
           </button>
         </div>
       )}

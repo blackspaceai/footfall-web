@@ -935,3 +935,25 @@ section[id] { scroll-margin-top: 84px; }
   .ob-rail-foot { margin-top: 14px; }
   .ob-main { padding: 24px 16px 40px; }
 }
+
+/* ================= did everyone come? ================= */
+
+.who { border-left: 4px solid var(--marigold) !important; }
+.who .card-h { margin-bottom: 2px; min-height: 32px; }
+.who-why { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+.who ul { list-style: none; margin: 0; padding: 0; }
+.who li { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.who-main b { display: block; font-size: 14px; font-weight: 600; }
+.who-main small { display: block; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.who-main a, .note a { color: var(--emerald-dark); font-weight: 600; white-space: nowrap; }
+.who-do { display: flex; gap: 6px; }
+.who li.answered .ava { opacity: .5; }
+.who-more { width: 100%; margin-top: 4px; }
+.who .err { color: var(--danger); font-size: 13px; margin: 8px 0 0; }
+.note { margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: var(--marigold-50); font-size: 13.5px; line-height: 1.5; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+@media (max-width: 560px) {
+  .who li { grid-template-columns: 34px minmax(0, 1fr); }
+  .who li:not(.answered) .who-do { grid-column: 2; }
+  .who-do .btn { height: 40px !important; flex: 1; }
+  .who li.answered { grid-template-columns: 34px minmax(0, 1fr) auto; }
+}
