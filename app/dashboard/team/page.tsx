@@ -1,245 +1,307 @@
 "use client";
 
-/* The people who take bookings. Each gets their own calendar column; a level
-   and surcharge let a senior stylist charge more for the same service. */
+/* Who takes bookings, and when the shop is open. Footfall only offers a time
+   when somebody is free. */
 
-import { useCallback, useEffect, useState } from "react";
-import { api, rupees } from "@/lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Av, Hero, Ic, Loading, Sheet, Switch, Trouble, clock, useSay } from "@/app/bx/kit";
+import { api } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
-import { type Booking, isBlock, todayStr, useBookings, useFmt } from "../booking-drawers";
-import { Avatar, Drawer, Icon } from "../ui";
+import { useBookings } from "../booking-sheets";
+import { type Booking, type Staff, isBlock, minutes, some, useShopTime } from "../day";
 
-type Staff = { id: string; name: string; is_active: boolean; tier_label: string | null; price_delta_minor: number };
-const LEVELS = ["Junior", "Stylist", "Senior", "Expert", "Master"];
+type HoursRow = { weekday: number; opens_at: string; closes_at: string };
+type Day = { open: boolean; opens_at: string; closes_at: string };
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-function StaffDrawer({ businessId, row, onClose, onDone }: { businessId: string; row: Staff | null; onClose: () => void; onDone: () => void }) {
-  const [name, setName] = useState(row?.name ?? "");
-  const [tier, setTier] = useState(row?.tier_label ?? "");
-  const [extra, setExtra] = useState(row?.price_delta_minor ? String(row.price_delta_minor / 100) : "");
+const toDays = (rows: HoursRow[]): Day[] =>
+  DAYS.map((_, i) => {
+    const r = rows.find((x) => x.weekday === i);
+    return r ? { open: true, opens_at: r.opens_at, closes_at: r.closes_at } : { open: false, opens_at: "10:00", closes_at: "20:00" };
+  });
+const toRows = (days: Day[]): HoursRow[] => days.flatMap((d, weekday) => (d.open ? [{ weekday, opens_at: d.opens_at, closes_at: d.closes_at }] : []));
+const wrong = (days: Day[]) => {
+  const i = days.findIndex((d) => d.open && !(d.opens_at < d.closes_at));
+  return i < 0 ? null : `${DAYS[i]}: the closing time has to be after the opening time.`;
+};
+const span = (d: { opens_at: string; closes_at: string }) => `${clock(minutes(d.opens_at))} to ${clock(minutes(d.closes_at))}`;
+
+function DaysEditor({ days, onChange, closedWord }: { days: Day[]; onChange: (d: Day[]) => void; closedWord: string }) {
+  const set = (i: number, p: Partial<Day>) => onChange(days.map((d, j) => (j === i ? { ...d, ...p } : d)));
+  return (
+    <>
+      <div className="cv rows">
+        {days.map((d, i) => (
+          <div key={i} className="hday">
+            <b>{DAYS[i]}</b>
+            {d.open ? (
+              <span className="row times">
+                <input className="field" type="time" aria-label={`${DAYS[i]} from`} value={d.opens_at} onChange={(e) => e.target.value && set(i, { opens_at: e.target.value })} />
+                <span className="m">to</span>
+                <input className="field" type="time" aria-label={`${DAYS[i]} until`} value={d.closes_at} onChange={(e) => e.target.value && set(i, { closes_at: e.target.value })} />
+              </span>
+            ) : (
+              <span className="m">{closedWord}</span>
+            )}
+            <Switch on={d.open} label={`${DAYS[i]} open`} onChange={(open) => set(i, { open })} />
+          </div>
+        ))}
+      </div>
+      <button type="button" className="lk" style={{ marginTop: 6 }} onClick={() => onChange(days.map(() => ({ ...days[0] })))}>
+        Make every day like Monday
+      </button>
+    </>
+  );
+}
+
+function HoursSheet({ rows, businessId, onClose, onDone }: { rows: HoursRow[]; businessId: string; onClose: () => void; onDone: () => void }) {
+  const say = useSay();
+  const [days, setDays] = useState(() => toDays(rows));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-
   async function save() {
+    const bad = wrong(days);
+    if (bad) return setErr(bad);
     setBusy(true);
-    setErr(null);
-    const body = { name: name.trim(), tier_label: tier.trim() || null, price_delta_minor: Math.round(parseFloat(extra || "0") * 100) };
     try {
-      if (row) await api(`staff/${row.id}`, { method: "PATCH", body: JSON.stringify(body) });
-      else await api(`businesses/${businessId}/staff`, { method: "POST", body: JSON.stringify(body) });
+      await api(`businesses/${businessId}/hours`, { method: "PUT", body: JSON.stringify(toRows(days)) });
       onDone();
+      onClose();
+      say("Saved. Footfall offers these times from now on.");
     } catch (e) {
       setErr((e as Error).message);
       setBusy(false);
     }
   }
+  return (
+    <Sheet
+      title="Opening hours"
+      onClose={onClose}
+      foot={
+        <>
+          {err && <p className="msg wide">{err}</p>}
+          <button type="button" className="btn" disabled={busy} onClick={save}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+        </>
+      }
+    >
+      <DaysEditor days={days} onChange={setDays} closedWord="Closed" />
+    </Sheet>
+  );
+}
+
+function PersonSheet({ row, shop, businessId, onClose, onDone }: { row: Staff | null; shop: HoursRow[]; businessId: string; onClose: () => void; onDone: () => void }) {
+  const say = useSay();
+  const [name, setName] = useState(row?.name ?? "");
+  const [level, setLevel] = useState(row?.tier_label ?? "");
+  const [extra, setExtra] = useState(row?.price_delta_minor ? String(row.price_delta_minor / 100) : "");
+  const [on, setOn] = useState(row?.is_active ?? true);
+  // null = follows the shop's hours.
+  const [own, setOwn] = useState<Day[] | null>(null);
+  const [had, setHad] = useState(false);
+  // Added a moment ago, by a save that then failed on their hours.
+  const added = useRef<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!row) return;
+    api<HoursRow[]>(`staff/${row.id}/hours`)
+      .then((r) => {
+        setHad(r.length > 0);
+        if (r.length) setOwn(toDays(r));
+      })
+      .catch(() => setErr("We couldn’t load their hours. Close this and open it again before you change them."));
+  }, [row]);
+
+  async function save() {
+    if (!name.trim()) return setErr("Add their name.");
+    const bad = own && wrong(own);
+    if (bad) return setErr(bad);
+    if (own && !own.some((d) => d.open)) return setErr("Pick at least one day, or turn off “Takes bookings”.");
+    setBusy(true);
+    setErr(null);
+    const body = { name: name.trim(), tier_label: level.trim() || null, price_delta_minor: Math.round((parseFloat(extra) || 0) * 100) };
+    try {
+      const known = row?.id ?? added.current;
+      const saved = known
+        ? await api<Staff>(`staff/${known}`, { method: "PATCH", body: JSON.stringify({ ...body, is_active: on }) })
+        : await api<Staff>(`businesses/${businessId}/staff`, { method: "POST", body: JSON.stringify(body) });
+      if (!known) {
+        added.current = saved.id;
+        onDone();
+      }
+      if (own || had) await api(`staff/${saved.id}/hours`, { method: "PUT", body: JSON.stringify(own ? toRows(own) : []) });
+      onDone();
+      onClose();
+      say(row ? "Saved." : `${body.name} can be booked now.`);
+    } catch (e) {
+      setErr(!row && added.current ? "They’re added, but their hours didn’t save. Try again." : (e as Error).message);
+      setBusy(false);
+    }
+  }
 
   return (
-    <Drawer
-      title={row ? `Edit ${row.name}` : "Add a team member"}
-      sub="Each person gets their own calendar — customers can ask for them by name."
+    <Sheet
+      title={row ? row.name : "Add someone"}
       onClose={onClose}
-      footer={
+      foot={
         <>
-          <span className="spacer" />
-          <button className="btn ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn" onClick={save} disabled={busy || !name.trim()}>
+          {err && <p className="msg wide">{err}</p>}
+          <button type="button" className="btn" disabled={busy} onClick={save}>
             {busy ? "Saving…" : row ? "Save" : "Add"}
           </button>
         </>
       }
     >
-      <label className="field">
+      <label className="lab" htmlFor="tm-name" style={{ marginTop: 6 }}>
         Name
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya" autoFocus />
       </label>
-      <div className="field" style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12.5, fontWeight: 600 }}>
-        Level <span className="faint" style={{ fontWeight: 400 }}>optional</span>
-        <div className="row" style={{ gap: 6 }}>
-          {LEVELS.map((l) => (
-            <button key={l} type="button" className={`btn ${tier.toLowerCase() === l.toLowerCase() ? "" : "ghost"} sm`} onClick={() => setTier(tier.toLowerCase() === l.toLowerCase() ? "" : l)}>
-              {l}
-            </button>
-          ))}
+      <input id="tm-name" className="field" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
+      <div className="duo">
+        <div>
+          <label className="lab" htmlFor="tm-level">
+            Level
+          </label>
+          <input id="tm-level" className="field" placeholder="Senior" autoComplete="off" value={level} onChange={(e) => setLevel(e.target.value)} />
         </div>
-        <input value={tier} onChange={(e) => setTier(e.target.value)} placeholder="or type your own — e.g. Senior stylist" />
+        <div>
+          <label className="lab" htmlFor="tm-extra">
+            Extra charge in ₹
+          </label>
+          <input id="tm-extra" className="field n" inputMode="decimal" placeholder="0" value={extra} onChange={(e) => setExtra(e.target.value.replace(/[^\d.]/g, ""))} />
+        </div>
       </div>
-      <label className="field">
-        Charges extra (₹ per service)
-        <input type="number" min="0" value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="0" />
-        <small>Added to every service&apos;s base price. Haircut ₹1,000 + ₹200 here = ₹1,200 with this person.</small>
-      </label>
-      {err && <p className="err">{err}</p>}
-    </Drawer>
-  );
-}
-
-function DayStrip({ bookings }: { bookings: Booking[] }) {
-  const { hm, time } = useFmt();
-  const { openBooking } = useBookings();
-  const mins = (ts: string) => {
-    const [h, m] = hm(ts).split(":").map(Number);
-    return h * 60 + m;
-  };
-  const start = Math.min(9 * 60, ...bookings.map((b) => mins(b.start_ts)));
-  const end = Math.max(21 * 60, ...bookings.map((b) => mins(b.end_ts)));
-  const pct = (m: number) => `${((m - start) / (end - start)) * 100}%`;
-  const now = mins(new Date().toISOString());
-  const next = bookings.find((b) => b.status === "confirmed" && new Date(b.start_ts).getTime() > Date.now());
-  const hourLabel = (m: number) => `${Math.floor(m / 60) % 12 || 12}${m >= 720 ? "p" : "a"}`;
-  return (
-    <div className="tm-day">
-      <div className="tm-strip">
-        {bookings.map((b) => (
-          <i
-            key={b.id}
-            className={b.status}
-            title={`${time(b.start_ts)} · ${b.service_name} · ${b.customer_name ?? "Customer"}`}
-            style={{ left: pct(mins(b.start_ts)), width: `calc(${pct(start + mins(b.end_ts) - mins(b.start_ts))} - 2px)` }}
-            onClick={() => openBooking(b, todayStr())}
-          />
-        ))}
-        {now > start && now < end && <span className="tm-now" style={{ left: pct(now) }} />}
-      </div>
-      <div className="tm-x">
-        <span>{hourLabel(start)}</span>
-        <span>{hourLabel(Math.round((start + end) / 120) * 60)}</span>
-        <span>{hourLabel(end)}</span>
-      </div>
-      <p className="tm-next">
-        {next ? (
-          <>
-            Next <b>{time(next.start_ts)}</b> · {next.service_name}
-            {next.customer_name ? ` · ${next.customer_name}` : ""}
-          </>
-        ) : bookings.length ? (
-          "Done for today"
-        ) : (
-          "Free all day"
-        )}
+      <p className="sm" style={{ marginTop: 8 }}>
+        Both optional. The extra is added to every service they do.
       </p>
-    </div>
+      {row && (
+        <div className="cv rows" style={{ marginTop: 20 }}>
+          <div>
+            <span className="grow">
+              <b>Takes bookings</b>
+              <br />
+              <span className="sm">{on ? "Customers can be booked with them." : "Nobody new is booked with them."}</span>
+            </span>
+            <Switch on={on} label="Takes bookings" onChange={setOn} />
+          </div>
+        </div>
+      )}
+      <span className="lab">Their hours</span>
+      <div className="cv rows">
+        <div>
+          <span className="grow">
+            <b>Same as the shop</b>
+            <br />
+            <span className="sm">{own ? "No. They work the hours below." : "They can be booked whenever you’re open."}</span>
+          </span>
+          <Switch on={!own} label="Same hours as the shop" onChange={(v) => setOwn(v ? null : toDays(shop))} />
+        </div>
+      </div>
+      {own && (
+        <div style={{ marginTop: 12 }}>
+          <DaysEditor days={own} onChange={setOwn} closedWord="Off" />
+        </div>
+      )}
+    </Sheet>
   );
 }
 
 export default function TeamPage() {
-  const { business, error } = useBusiness();
+  const { business } = useBusiness();
   const { version } = useBookings();
-  const [rows, setRows] = useState<Staff[] | null>(null);
+  const t = useShopTime();
+  const [staff, setStaff] = useState<Staff[] | null>(null);
+  const [hours, setHours] = useState<HoursRow[] | null>(null);
   const [today, setToday] = useState<Booking[]>([]);
-  const [editing, setEditing] = useState<Staff | "new" | null>(null);
-  const canEdit = business?.role !== "staff";
+  const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState<Staff | "new" | "hours" | null>(null);
+  const can = business?.role !== "staff";
+  const id = business?.id;
+  const date = t.today();
 
   const load = useCallback(() => {
-    if (!business) return;
-    api<Staff[]>(`businesses/${business.id}/staff`).then(setRows);
-    api<Booking[]>(`businesses/${business.id}/bookings?on=${todayStr()}`).then(setToday).catch(() => {});
-  }, [business, version]);
-  useEffect(load, [load]);
+    if (!id) return;
+    setFailed(false);
+    Promise.all([api<Staff[]>(`businesses/${id}/staff`), api<HoursRow[]>(`businesses/${id}/hours`)])
+      .then(([s, h]) => {
+        setStaff(s);
+        setHours(h);
+      })
+      .catch(() => setFailed(true));
+    api<Booking[]>(`businesses/${id}/bookings?on=${date}`).then(setToday).catch(() => {});
+  }, [id, date]);
+  useEffect(load, [load, version]);
 
-  async function toggle(row: Staff) {
-    setRows((rs) => rs?.map((r) => (r.id === row.id ? { ...r, is_active: !r.is_active } : r)) ?? null);
-    await api(`staff/${row.id}`, { method: "PATCH", body: JSON.stringify({ is_active: !row.is_active }) }).catch(load);
-  }
-
-  if (error) return <p className="sub">Could not reach the Footfall API: {error}</p>;
-
-  const todayFor = (id: string) => today.filter((b) => b.staff_id === id && !isBlock(b) && b.status !== "cancelled");
-  const unassigned = today.filter((b) => !b.staff_id && !isBlock(b) && b.status !== "cancelled").length;
+  const booked = (sid: string) => today.filter((b) => b.staff_id === sid && b.status !== "cancelled" && !isBlock(b)).length;
+  const line = (s: Staff) => [s.tier_label, s.price_delta_minor ? `₹${(s.price_delta_minor / 100).toLocaleString("en-IN")} extra` : "", s.is_active ? `${booked(s.id) || "Nobody"} booked today` : ""].filter(Boolean).join(", ");
 
   return (
     <>
-      <div className="row" style={{ justifyContent: "space-between", marginBottom: 16 }}>
-        <p className="sub" style={{ margin: 0 }}>
-          Who takes bookings. Customers can ask for someone by name, and seniors can charge more.
-        </p>
-        {canEdit && (
-          <button className="btn" onClick={() => setEditing("new")}>
-            <Icon name="plus" size={16} /> Add team member
-          </button>
-        )}
-      </div>
-
-      {unassigned > 0 && (
-        <div className="needs">
-          <Icon name="alert" size={17} />
-          <span>
-            <b>{unassigned}</b> booking{unassigned > 1 ? "s" : ""} today {unassigned > 1 ? "have" : "has"} nobody assigned — open the calendar to give {unassigned > 1 ? "them" : "it"} to someone.
-          </span>
-          <span className="spacer" />
-          <a className="chip" href="/dashboard/calendar">
-            Open calendar
-          </a>
-        </div>
-      )}
-
-      {rows === null ? (
-        <div className="card">
-          <div className="empty">Loading…</div>
-        </div>
-      ) : rows.length === 0 ? (
-        <div className="card">
-          <div className="empty">
-            <b>No team yet</b>
-            Solo? That&apos;s fine — bookings go to one calendar. Add people to give each their own.
+      <Hero title="Team and hours" sub="Footfall only offers a time when someone is free." />
+      {failed && !staff ? (
+        <Trouble text="We couldn’t load this page. Check your internet and try again." onRetry={load} />
+      ) : !staff || !hours ? (
+        <Loading rows={5} />
+      ) : (
+        <div className="two2">
+          <div>
+            <div className="cv rows">
+              {staff.length === 0 && (
+                <div>
+                  <span className="grow">
+                    <b>Just you?</b>
+                    <br />
+                    <span className="sm">That’s fine. Everything goes in one calendar. Add people to give each their own.</span>
+                  </span>
+                </div>
+              )}
+              {staff.map((s) => {
+                const inner = (
+                  <>
+                    <Av name={s.name} />
+                    <span className={`grow ${s.is_active ? "" : "m"}`}>
+                      <b className="one">{s.name}</b>
+                      <span className="sm">{line(s) || "Not taking bookings"}</span>
+                    </span>
+                    {!s.is_active && <span className="tag">Off</span>}
+                    {can && <Ic name="next" size={18} />}
+                  </>
+                );
+                return can ? (
+                  <button key={s.id} type="button" onClick={() => setOpen(s)}>
+                    {inner}
+                  </button>
+                ) : (
+                  <div key={s.id}>{inner}</div>
+                );
+              })}
+            </div>
+            {can && (
+              <button type="button" className="btn o wide" style={{ marginTop: 12 }} onClick={() => setOpen("new")}>
+                {staff.length ? "Add someone" : "Add a team member"}
+              </button>
+            )}
+          </div>
+          <div>
+            <div className="cv rows">
+              {toDays(hours).map((d, i) => (
+                <div key={i} style={{ minHeight: 52 }}>
+                  <b className="grow">{DAYS[i]}</b>
+                  <span className={d.open ? "n" : "m"}>{d.open ? span(d) : "Closed"}</span>
+                </div>
+              ))}
+            </div>
+            {can && (
+              <button type="button" className="btn o wide" style={{ marginTop: 12 }} onClick={() => setOpen("hours")}>
+                Change opening hours
+              </button>
+            )}
           </div>
         </div>
-      ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 14 }}>
-          {rows.map((r) => {
-            const t = todayFor(r.id);
-            return (
-              <div key={r.id} className="card" style={{ marginBottom: 0, opacity: r.is_active ? 1 : 0.6 }}>
-                <div className="row" style={{ gap: 12, flexWrap: "nowrap" }}>
-                  <Avatar name={r.name} size={46} />
-                  <div className="grow" style={{ minWidth: 0 }}>
-                    <b style={{ fontSize: 15.5, fontFamily: "var(--display)" }}>{r.name}</b>
-                    <div className="muted" style={{ fontSize: 12.5 }}>
-                      {r.tier_label || "Team member"}
-                      {r.price_delta_minor ? ` · +${rupees(r.price_delta_minor)} per service` : ""}
-                    </div>
-                  </div>
-                </div>
-                <DayStrip bookings={t.sort((a, b) => a.start_ts.localeCompare(b.start_ts))} />
-                <div className="row" style={{ marginTop: 12, gap: 18, fontSize: 13 }}>
-                  <span>
-                    <b className="num">{t.length}</b> <span className="muted">today</span>
-                  </span>
-                  <span>
-                    <b className="num">{rupees(t.filter((b) => b.status !== "no_show").reduce((s, b) => s + b.price_minor, 0))}</b>{" "}
-                    <span className="muted">booked</span>
-                  </span>
-                </div>
-                <div className="row" style={{ marginTop: 14, justifyContent: "space-between" }}>
-                  <label className="switch">
-                    <input type="checkbox" checked={r.is_active} disabled={!canEdit} onChange={() => toggle(r)} />
-                    <span />
-                    <em>{r.is_active ? "Taking bookings" : "Off"}</em>
-                  </label>
-                  {canEdit && (
-                    <button className="btn ghost sm" onClick={() => setEditing(r)}>
-                      Edit
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
       )}
-
-      {editing && business && (
-        <StaffDrawer
-          businessId={business.id}
-          row={editing === "new" ? null : editing}
-          onClose={() => setEditing(null)}
-          onDone={() => {
-            setEditing(null);
-            load();
-          }}
-        />
-      )}
+      {open === "hours" && id && hours && <HoursSheet rows={hours} businessId={id} onClose={() => setOpen(null)} onDone={load} />}
+      {open && open !== "hours" && id && <PersonSheet row={open === "new" ? null : open} shop={hours ?? []} businessId={id} onClose={() => setOpen(null)} onDone={load} />}
     </>
   );
 }

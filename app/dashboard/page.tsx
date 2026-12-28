@@ -1,339 +1,261 @@
 "use client";
 
-/* Home: what's happening today, what the AI has done, what needs the owner,
-   and what's left to set up. */
+/* Today: who is still to come, and what needs a person. Shared by both
+   products: someone with Orbit sees its posts here too. */
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { api, rupees } from "@/lib/api";
+import { By, CaughtUp, DayLine, Giant, Hero, Ic, Loading, Need, Trouble, clock, dayWords, useSay, Oops } from "@/app/bx/kit";
 import { useAlerts } from "@/lib/alerts";
+import { api, notSent, type Me } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
-import { type Booking, isBlock, todayStr, useBookings, useFmt } from "./booking-drawers";
-import { Avatar, Icon, StatusPill, phone, rupeesShort, timeAgo } from "./ui";
+import { type FootfallNeed, type Orbit, type OrbitNeed, orbitPage, useSummary } from "@/lib/summary";
+import { useBookings } from "./booking-sheets";
+import { BLOCKED, type Booking, type Service, type Staff, isBlock, some, useShopTime } from "./day";
 import { WhoCame } from "./who-came";
 
-type Insights = {
-  totals: { bookings: number; revenue_minor: number; no_shows: number; no_show_rate: number };
-  daily: { date: string; bookings: number; revenue: number }[];
-};
-type Conversation = { id: string; status: string; last_message_at: string | null; customer_name: string | null };
-
-function greeting() {
-  const h = new Date().getHours();
-  return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
-}
-
-function Kpi({ label, value, icon, tone, foot }: { label: string; value: string; icon: string; tone?: string; foot: React.ReactNode }) {
+/** A customer waiting for a person: answer right here. */
+function ChatNeed({ need, onDone }: { need: FootfallNeed; onDone: () => void }) {
+  const say = useSay();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    const body = text.trim();
+    if (!body) return;
+    setBusy(true);
+    setErr(null);
+    setText("");
+    try {
+      await api(`conversations/${need.id}/reply`, { method: "POST", body: JSON.stringify({ body }) });
+      say("Sent. You’re in this chat now, so Footfall waits for you.");
+      onDone();
+    } catch (e) {
+      setErr(notSent(e));
+      setText((next) => (next.trim() ? `${body} ${next}` : body));
+    }
+    setBusy(false);
+  }
   return (
-    <div className="kpi">
-      <div className="k-top">
-        <span className="k-label">{label}</span>
-        <span className={`k-icon ${tone ?? ""}`}>
-          <Icon name={icon} size={16} />
-        </span>
-      </div>
-      <div className="k-value">{value}</div>
-      <div className="k-foot">{foot}</div>
-    </div>
+    <article className="cv pad need">
+      <By of="footfall" />
+      <h3>{need.title}</h3>
+      {need.text && <p className="sm quote">“{need.text}”</p>}
+      <form onSubmit={send}>
+        <input className="field grow" placeholder="Your answer" aria-label="Your answer" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} />
+        <button className="btn" disabled={busy || !text.trim()}>
+          Send
+        </button>
+      </form>
+      {err && <Oops>{err}</Oops>}
+      <Link href={`/dashboard/inbox?c=${need.id}`} className="lk">
+        Open the chat
+      </Link>
+    </article>
   );
 }
 
-function SetupCard({ steps }: { steps: { label: string; done: boolean; href: string }[] }) {
-  const done = steps.filter((s) => s.done).length;
-  if (done === steps.length) return null;
+function FootfallCard({ need, onDone }: { need: FootfallNeed; onDone: () => void }) {
+  if (need.id === "more-chats")
+    return (
+      <Need of="footfall" title={need.title}>
+        <Link href="/dashboard/inbox?show=you" className="btn">
+          See them
+        </Link>
+      </Need>
+    );
+  if (need.kind === "chat") return <ChatNeed need={need} onDone={onDone} />;
   return (
-    <div className="card">
-      <div className="setup">
-        <div className="setup-progress">
-          <b>Finish setting up</b>
-          <p>
-            {done} of {steps.length} done — the AI books better with each one.
-          </p>
-          <div className="bar">
-            <i style={{ width: `${(done / steps.length) * 100}%` }} />
+    <Need of="footfall" title={need.title} text={need.text}>
+      <Link href="/dashboard/settings#whatsapp" className="btn">
+        Connect WhatsApp
+      </Link>
+    </Need>
+  );
+}
+
+function OrbitCard({ need, orbit }: { need: OrbitNeed; orbit: Orbit }) {
+  const go = need.kind === "post" ? "Look at it" : need.kind === "comment" ? "Answer" : "Connect";
+  // A post it got ready opens on that post; the rest wait at the top of Posts.
+  const ready = need.id.match(/^prepared:(.+)$/)?.[1];
+  const href = orbitPage(orbit, need.kind === "comment" ? "/engage" : need.kind === "connect" ? "/channels" : ready ? `/create?prepared=${ready}` : "/create");
+  if (need.image)
+    return (
+      <article className="cv need nyp" style={{ display: "grid" }}>
+        <a className="pw" href={href} aria-label={need.title}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={need.image} alt="" className="shot" />
+        </a>
+        <div>
+          <By of="orbit" />
+          <h3>{need.title}</h3>
+          <p className="sm">{need.text}</p>
+          <div className="ac">
+            <a className="btn" href={href}>
+              {go}
+            </a>
           </div>
         </div>
-        <div className="steps">
-          {steps.map((s) => (
-            <Link key={s.label} href={s.href} className={`step ${s.done ? "done" : ""}`}>
-              <span className="tick">
-                <Icon name="check" size={12} />
-              </span>
-              {s.label}
-            </Link>
-          ))}
-        </div>
-      </div>
-    </div>
+      </article>
+    );
+  return (
+    <Need of="orbit" title={need.title} text={need.text}>
+      <a className="btn" href={href}>
+        {go}
+      </a>
+    </Need>
   );
 }
 
-export default function HomePage() {
-  const { business, error } = useBusiness();
-  const { alerts, push } = useAlerts();
-  const { openBooking, version } = useBookings();
-  const fmt = useFmt();
+type Step = { label: string; href: string };
+
+/** What's left to set up. Gone once it's done. */
+function useSteps(version: number): Step[] | null {
+  const { business } = useBusiness();
+  const { push } = useAlerts();
+  const { summary } = useSummary();
+  const [has, setHas] = useState<{ services: boolean; staff: boolean; google: boolean } | null>(null);
+  const id = business?.id;
+  useEffect(() => {
+    if (!id) return;
+    Promise.all([api<Service[]>(`businesses/${id}/services`), api<Staff[]>(`businesses/${id}/staff`), api<Me>("me")])
+      .then(([services, staff, me]) => setHas({ services: services.some((s) => s.name !== BLOCKED), staff: staff.length > 0, google: me.places_available }))
+      .catch(() => {});
+  }, [id, version]);
+  if (!business || !has || !summary || business.role !== "owner") return null;
+  return [
+    !has.services && { label: "Add your services and prices", href: "/dashboard/services" },
+    !has.staff && { label: "Add your team, if you have one", href: "/dashboard/team" },
+    has.google && !business.google_place_id && { label: "Link your Google listing", href: "/dashboard/business" },
+    push === "off" && { label: "Turn on notifications", href: "/dashboard/settings#alerts" },
+  ].filter(Boolean) as Step[];
+}
+
+export default function TodayPage() {
+  const { business } = useBusiness();
+  const { alerts } = useAlerts();
+  const { openNew, openBooking, version, changed } = useBookings();
+  const { summary, failed, orbit, reload } = useSummary();
+  const t = useShopTime();
   const [today, setToday] = useState<Booking[] | null>(null);
-  const [week, setWeek] = useState<Insights | null>(null);
-  const [convs, setConvs] = useState<Conversation[]>([]);
-  const [setup, setSetup] = useState({ wa: true, services: true, staff: true });
-  const [nowMin, setNowMin] = useState(0);
+  const steps = useSteps(version);
+  const id = business?.id;
+  const date = t.today();
 
   const load = useCallback(() => {
-    if (!business) return;
-    const id = business.id;
-    api<Booking[]>(`businesses/${id}/bookings?on=${todayStr()}`).then(setToday).catch(() => setToday([]));
-    if (business.role !== "staff") api<Insights>(`businesses/${id}/insights?days=7`).then(setWeek).catch(() => {});
-    api<Conversation[]>(`businesses/${id}/conversations`).then(setConvs).catch(() => {});
-    Promise.all([
-      business.role === "owner"
-        ? api<{ connected: boolean }>(`businesses/${id}/wa-account`).then((a) => a.connected).catch(() => true)
-        : Promise.resolve(true),
-      api<{ name: string }[]>(`businesses/${id}/services`).then((r) => r.some((s) => s.name !== "Blocked time")).catch(() => true),
-      api<unknown[]>(`businesses/${id}/staff`).then((r) => r.length > 0).catch(() => true),
-    ]).then(([wa, services, staff]) => setSetup({ wa, services, staff }));
-  }, [business]);
-  useEffect(load, [load, version]);
+    if (id) api<Booking[]>(`businesses/${id}/bookings?on=${date}`).then(setToday).catch(() => {});
+  }, [id, date]);
+  // The summary refreshes on its own; keep the bookings behind it in step.
+  useEffect(load, [load, version, summary]);
 
-  useEffect(() => {
-    const tick = () =>
-      setNowMin(() => {
-        const [h, m] = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: fmt.tz }).split(":");
-        return parseInt(h, 10) * 60 + parseInt(m, 10);
-      });
-    tick();
-    const t = setInterval(tick, 60000);
-    return () => clearInterval(t);
-  }, [fmt.tz]);
-
-  if (error) return <p className="sub">Could not reach the Footfall API: {error}</p>;
   if (!business) return null;
+  if (!summary)
+    return failed ? (
+      <div style={{ paddingTop: 24 }}>
+        <Trouble text="We couldn’t load your day. Check your internet and try again." onRetry={reload} />
+      </div>
+    ) : (
+      <div className="sec" style={{ paddingTop: 200 }}>
+        <Loading rows={3} />
+      </div>
+    );
 
-  const minOf = (ts: string) => {
-    const [h, m] = fmt.hm(ts).split(":");
-    return parseInt(h, 10) * 60 + parseInt(m, 10);
-  };
-  const day = (today ?? []).filter((b) => b.status !== "cancelled").sort((a, b) => a.start_ts.localeCompare(b.start_ts));
-  const real = day.filter((b) => !isBlock(b));
-  const kept = real.filter((b) => b.status === "confirmed" || b.status === "completed");
-  const value = kept.reduce((s, b) => s + b.price_minor, 0);
-  const done = real.filter((b) => b.status === "completed").length;
-  const upcoming = real.filter((b) => b.status === "confirmed" && minOf(b.start_ts) >= nowMin);
-  const byAI = real.filter((b) => b.source !== "owner").length;
-  const needsYou = convs.filter((c) => c.status === "human").length;
-  const todayChats = convs.filter((c) => c.last_message_at && new Date(c.last_message_at).toDateString() === new Date().toDateString()).length;
-  const nowIdx = day.findIndex((b) => minOf(b.end_ts) > nowMin);
-  const next = upcoming[0];
+  const { day } = summary;
+  const closed = day.opens === null || day.closes === null;
+  const nothing = !day.bookings.some((b) => !b.gone);
+  const w = dayWords(day.bookings, day.now);
+  const title: [string, string] = closed && nothing ? ["You’re closed", "today."] : w.title;
+  const sub = closed && nothing ? "Footfall offers customers another day." : w.sub;
+  const worth = (today ?? []).filter((b) => !isBlock(b) && (b.status === "confirmed" || b.status === "completed")).reduce((s, b) => s + b.price_minor, 0);
 
-  const steps = [
-    ...(business.role === "owner" ? [{ label: "Connect WhatsApp", done: setup.wa, href: "/dashboard/settings" }] : []),
-    { label: "Add your services", done: setup.services, href: "/dashboard/services" },
-    { label: "Add your team", done: setup.staff, href: "/dashboard/team" },
-    ...(business.role === "owner" ? [{ label: "Link Google listing", done: Boolean(business.place_address), href: "/dashboard/settings#listing" }] : []),
-    { label: "Turn on booking alerts", done: push === "on" || push === "unsupported", href: "/dashboard/settings#alerts" },
-  ];
+  // "Did they come?" is its own card, with the names in it.
+  const needs = summary.needs.filter((n) => n.kind !== "alert");
+  const asks = summary.needs.some((n) => n.kind === "alert");
+  const posts = orbit.active ? (orbit.needs ?? []).slice(0, 3) : [];
+  const done = alerts.filter((a) => t.ymd(a.created_at) === date && a.kind !== "who_came").slice(0, 5);
+  const free = needs.length + posts.length === 0 && !asks;
 
   return (
     <>
-      <div className="hello">
-        <div>
-          <h2>
-            {greeting()}, {business.name}
-          </h2>
-          <p>
-            {new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}
-            {next ? ` · next up ${next.service_name} at ${fmt.time(next.start_ts)}` : real.length ? " · that's everything for today" : ""}
-          </p>
-        </div>
-        <Link href="/dashboard/calendar" className="btn ghost">
-          <Icon name="calendar" size={16} /> Open calendar
-        </Link>
-      </div>
-
-      <SetupCard steps={steps} />
-
-      <WhoCame onChange={load} />
-
-      <div className="kpis">
-        <Kpi
-          label="Bookings today"
-          value={String(kept.length)}
-          icon="calendar"
-          foot={
-            <>
-              <b>{byAI}</b> booked by AI · {upcoming.length} still to come
-            </>
-          }
+      {!business.photo && <Giant>{w.next ? clock(w.next.at).slice(0, -3) : ""}</Giant>}
+      <Hero
+        big
+        title={
+          <>
+            {title[0]}
+            <br />
+            {title[1]}
+          </>
+        }
+        sub={sub}
+        actions={
+          <>
+            <button type="button" className="btn" onClick={() => openNew()}>
+              New booking
+            </button>
+            <Link href="/dashboard/bookings" className="btn o">
+              See all bookings
+            </Link>
+          </>
+        }
+      />
+      {!(closed && nothing) && (
+        <DayLine
+          bookings={day.bookings}
+          now={day.now}
+          opens={day.opens ?? 9 * 60}
+          closes={day.closes ?? 21 * 60}
+          right={worth > 0 ? <span className="m n">₹{(worth / 100).toLocaleString("en-IN")} booked</span> : undefined}
+          onOpen={(bid) => {
+            const b = today?.find((x) => x.id === bid);
+            if (b) openBooking(b);
+          }}
         />
-        <Kpi label="Booked value today" value={rupees(value)} icon="rupee" tone="gold" foot={`${done} done · ${upcoming.length} to go`} />
-        <Kpi
-          label="Last 7 days"
-          value={week ? rupeesShort(week.totals.revenue_minor) : "—"}
-          icon="chart"
-          tone="blue"
-          foot={week ? `${week.totals.bookings} bookings` : business.role === "staff" ? "Managers see revenue" : "…"}
-        />
-        <Kpi
-          label="No-shows, 7 days"
-          value={week ? String(week.totals.no_shows) : "—"}
-          icon="alert"
-          tone="red"
-          foot={week ? `${week.totals.no_show_rate}% of visits · reminders on` : "…"}
-        />
-      </div>
-
-      <div className="home-grid">
-        <div>
-          <div className="card">
-            <div className="card-h">
-              <h2>Today&apos;s schedule</h2>
-              <span className="muted" style={{ fontSize: 13 }}>
-                {real.length} booking{real.length === 1 ? "" : "s"}
-              </span>
-              <span className="spacer" />
-              <Link className="more" href="/dashboard/calendar">
-                Calendar →
+      )}
+      <section className="pn cards">
+        {needs.map((n) => (
+          <FootfallCard key={n.id} need={n} onDone={changed} />
+        ))}
+        {posts.map((n) => (
+          <OrbitCard key={n.id} need={n} orbit={orbit} />
+        ))}
+        <WhoCame />
+        {free && <CaughtUp />}
+        {steps && steps.length > 0 && (
+          <div className="cv rows">
+            <div style={{ minHeight: 52 }}>
+              <h2 className="grow">Finish setting up</h2>
+              <span className="sm">{some(steps.length, "thing")} left</span>
+            </div>
+            {steps.map((s) => (
+              <Link key={s.href} href={s.href} className="lrow">
+                <b className="grow">{s.label}</b>
+                <Ic name="next" size={18} />
               </Link>
-            </div>
-            {today === null ? (
-              <div className="empty">Loading…</div>
-            ) : day.length === 0 ? (
-              <div className="empty">
-                <b>Nothing booked today yet</b>
-                When customers book on WhatsApp, they show up here instantly.
-              </div>
-            ) : (
-              <div className="agenda">
-                {day.map((b, i) => {
-                  const block = isBlock(b);
-                  const past = minOf(b.end_ts) <= nowMin;
-                  return (
-                    <div key={b.id}>
-                      {i === nowIdx && (
-                        <div className="ag-now">
-                          <i /> Now · {fmt.time(new Date().toISOString())}
-                        </div>
-                      )}
-                      <div className={`ag-item ${past ? "past" : ""}`} onClick={() => openBooking(b, todayStr())}>
-                        <div className="ag-time">
-                          <b>{fmt.time(b.start_ts)}</b>
-                          <small>{Math.round((minOf(b.end_ts) - minOf(b.start_ts)))} min</small>
-                        </div>
-                        <span className={`ag-bar ${block ? "blocked" : b.status}`} />
-                        <div className="ag-main">
-                          <b>{block ? "Blocked time" : b.service_name}</b>
-                          <small>
-                            {!block && <>{b.customer_name ?? phone(b.customer_phone)} · </>}
-                            {b.staff_name ?? "Unassigned"}
-                            {!block && b.source !== "owner" && (
-                              <span className="pill ai plain" style={{ height: 18, fontSize: 10.5, padding: "0 7px" }}>
-                                AI
-                              </span>
-                            )}
-                          </small>
-                        </div>
-                        {block ? <span /> : b.status === "confirmed" ? (
-                          <span className="num" style={{ fontWeight: 600 }}>
-                            {rupees(b.price_minor)}
-                          </span>
-                        ) : (
-                          <StatusPill status={b.status} />
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-                {nowIdx === -1 && real.length > 0 && (
-                  <div className="ag-now">
-                    <i /> Now — the day&apos;s bookings are done
-                  </div>
-                )}
-              </div>
-            )}
+            ))}
           </div>
-        </div>
-
-        <div>
-          <div className="card dark ai-card">
-            <div className="ai-top">
-              <Icon name="sparkle" size={18} />
-              <h2>AI receptionist</h2>
-              <span className={`ai-status ${business.is_live ? "" : "off"}`}>
-                <i className={`live-dot ${business.is_live ? "" : "off"}`} />
-                {business.is_live ? "Live" : "Paused"}
-              </span>
-            </div>
-            <div className="ai-stats">
-              <div className="ai-stat">
-                <b>{todayChats}</b>
-                <small>chats today</small>
+        )}
+        <div className="cv pad">
+          <h2 style={{ marginBottom: 8 }}>Today so far</h2>
+          {done.length === 0 ? (
+            <p className="m">Bookings Footfall takes, moves and cancels show up here.</p>
+          ) : (
+            done.map((a) => (
+              <div key={a.id} className="li">
+                <span className="ok-t">
+                  <Ic name="tick" size={16} weight={2.2} />
+                </span>
+                <span className="grow">
+                  {a.title}
+                  {a.detail && <span className="m">: {a.detail}</span>}
+                </span>
+                <time>{t.time(a.created_at)}</time>
               </div>
-              <div className="ai-stat">
-                <b>{byAI}</b>
-                <small>booked by AI today</small>
-              </div>
-            </div>
-            {needsYou > 0 ? (
-              <Link href="/dashboard/inbox" className="ai-cta">
-                <Icon name="chat" size={16} />
-                {needsYou} chat{needsYou === 1 ? "" : "s"} need{needsYou === 1 ? "s" : ""} you
-                <span style={{ marginLeft: "auto" }}>Open →</span>
-              </Link>
-            ) : (
-              <Link href="/dashboard/inbox" className="ai-cta calm">
-                <Icon name="check" size={16} />
-                Every chat answered
-                <span style={{ marginLeft: "auto" }}>Inbox →</span>
-              </Link>
-            )}
-          </div>
-
-          <div className="card">
-            <div className="card-h">
-              <h2>Activity</h2>
-            </div>
-            {alerts.length === 0 ? (
-              <div className="empty" style={{ padding: "18px 0" }}>
-                New bookings, moves and cancellations will appear here.
-              </div>
-            ) : (
-              <div className="feed">
-                {alerts.slice(0, 6).map((a) => (
-                  <div key={a.id} className="feed-item">
-                    <i className={a.kind} />
-                    <div>
-                      <b>{a.title}</b>
-                      <p>{a.detail}</p>
-                      <small>{timeAgo(a.created_at)}</small>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {convs.length > 0 && (
-            <div className="card">
-              <div className="card-h">
-                <h2>Latest chats</h2>
-                <span className="spacer" />
-                <Link className="more" href="/dashboard/inbox">
-                  Inbox →
-                </Link>
-              </div>
-              {convs.slice(0, 4).map((c) => (
-                <Link key={c.id} href="/dashboard/inbox" className="row" style={{ padding: "7px 0", flexWrap: "nowrap" }}>
-                  <Avatar name={c.customer_name ?? "?"} size={30} />
-                  <span className="grow" style={{ minWidth: 0, fontSize: 13.5, fontWeight: 500 }}>
-                    {c.customer_name ?? "Customer"}
-                  </span>
-                  {c.status === "human" ? <span className="pill human">Needs you</span> : <span className="faint" style={{ fontSize: 12 }}>{c.last_message_at ? timeAgo(c.last_message_at) : ""}</span>}
-                </Link>
-              ))}
-            </div>
+            ))
           )}
         </div>
-      </div>
+      </section>
     </>
   );
 }

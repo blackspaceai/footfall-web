@@ -18,7 +18,8 @@ export class ApiError extends Error {
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(`/api/f/${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    // A file sets its own type, with the boundary in it.
+    headers: init?.body instanceof FormData ? init.headers : { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
   if (resp.status === 401) {
     window.location.href = "/login";
@@ -43,6 +44,14 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return resp.json();
 }
 
+/** Why a WhatsApp message didn't send, in words for a shop owner. Meta's own
+    wording ("(#131047) Re-engagement message") helps nobody. */
+export function notSent(e: unknown): string {
+  if (e instanceof ApiError && e.status === 502) return "WhatsApp didn’t deliver that. If they last wrote more than 24 hours ago, WhatsApp blocks it, so call them instead.";
+  if (e instanceof ApiError && e.status === 409) return "Connect WhatsApp first. Then you can reply from here.";
+  return (e as Error).message;
+}
+
 export type Role = "owner" | "manager" | "staff";
 
 export type Business = {
@@ -57,6 +66,12 @@ export type Business = {
   verification_status: "unverified" | "pending_review" | "verified";
   google_place_id: string | null;
   place_address: string | null;
+  review_link: string | null;
+  languages: string[] | null;
+  agent_notes: string | null;
+  /** The owner's own look: "#rrggbb", and the photo behind the app. */
+  accent: string | null;
+  photo: string | null;
 };
 
 export type Me = {
@@ -67,6 +82,8 @@ export type Me = {
   otp_channels: string[];
   places_available: boolean;
   is_superadmin: boolean;
+  /** Which login they used: the one shared with Orbit, or Footfall's older one. */
+  login?: "blackspace" | "footfall";
 };
 
 export async function createBusiness(input: {

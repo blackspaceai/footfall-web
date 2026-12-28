@@ -1,273 +1,269 @@
 "use client";
 
-/* The menu the AI quotes from — grouped by category, edited in a drawer.
-   Services take a time slot; products are quotable but never booked. */
+/* The price list. Footfall quotes from this and nothing else. */
 
 import { useCallback, useEffect, useState } from "react";
-import { api, rupees } from "@/lib/api";
+import { Hero, Loading, Seg, Sheet, Switch, Trouble, useSay, Oops } from "@/app/bx/kit";
+import { api } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
-import { Drawer, Icon } from "../ui";
+import { BLOCKED, type Service, money } from "../day";
+import { Talk } from "../talk";
 
-type Service = {
-  id: string;
-  name: string;
-  category: string | null;
-  item_type: "service" | "product";
-  price_minor: number;
-  duration_minutes: number;
-  is_active: boolean;
-  rebook_days: number | null;
-};
-
-function ServiceDrawer({
-  businessId,
-  row,
-  categories,
-  onClose,
-  onDone,
-}: {
-  businessId: string;
-  row: Service | null;
-  categories: string[];
-  onClose: () => void;
-  onDone: () => void;
-}) {
+function ServiceSheet({ businessId, row, categories, onClose, onDone }: { businessId: string; row: Service | null; categories: string[]; onClose: () => void; onDone: () => void }) {
+  const say = useSay();
   const [type, setType] = useState<"service" | "product">(row?.item_type ?? "service");
   const [name, setName] = useState(row?.name ?? "");
   const [category, setCategory] = useState(row?.category ?? "");
   const [price, setPrice] = useState(row ? String(row.price_minor / 100) : "");
-  const [duration, setDuration] = useState(row ? String(row.duration_minutes) : "30");
+  const [mins, setMins] = useState(row ? String(row.duration_minutes || 30) : "30");
   const [rebook, setRebook] = useState(row?.rebook_days ? String(row.rebook_days) : "");
+  const [on, setOn] = useState(row?.is_active ?? true);
+  const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const service = type === "service";
 
-  async function save() {
+  async function run(fn: () => Promise<unknown>, done: string) {
     setBusy(true);
     setErr(null);
+    try {
+      await fn();
+      onDone();
+      onClose();
+      say(done);
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  }
+  function save() {
+    const minor = Math.round(parseFloat(price) * 100);
+    if (!name.trim()) return setErr("Give it a name.");
+    if (!(minor >= 0)) return setErr("Add the price. If it’s free, type 0.");
+    if (service && !(Number(mins) >= 5)) return setErr("How long does it take? At least 5 minutes.");
     const body = {
       name: name.trim(),
       item_type: type,
       category: category.trim() || null,
-      price_minor: Math.round(parseFloat(price || "0") * 100),
-      duration_minutes: type === "product" ? 0 : parseInt(duration || "30", 10),
-      rebook_days: type === "service" && rebook ? parseInt(rebook, 10) : null,
+      price_minor: minor,
+      duration_minutes: service ? Number(mins) : 0,
+      rebook_days: service && rebook ? Number(rebook) : null,
+      ...(row ? { is_active: on } : {}),
     };
-    try {
-      if (row) await api(`services/${row.id}`, { method: "PATCH", body: JSON.stringify(body) });
-      else await api(`businesses/${businessId}/services`, { method: "POST", body: JSON.stringify(body) });
-      onDone();
-    } catch (e) {
-      setErr((e as Error).message);
-      setBusy(false);
-    }
+    run(() => (row ? api(`services/${row.id}`, { method: "PATCH", body: JSON.stringify(body) }) : api(`businesses/${businessId}/services`, { method: "POST", body: JSON.stringify(body) })), row ? "Saved." : `${body.name} is on your list.`);
   }
 
-  async function remove() {
-    if (!row || !confirm(`Delete “${row.name}”? Past bookings keep their price.`)) return;
-    setBusy(true);
-    try {
-      await api(`services/${row.id}`, { method: "DELETE" });
-      onDone();
-    } catch (e) {
-      setErr((e as Error).message);
-      setBusy(false);
-    }
-  }
+  if (sure && row)
+    return (
+      <Sheet
+        title={`Delete ${row.name}?`}
+        onClose={() => setSure(false)}
+        foot={
+          <>
+            <button type="button" className="btn o" onClick={() => setSure(false)}>
+              Keep it
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => run(() => api(`services/${row.id}`, { method: "DELETE" }), `${row.name} is deleted.`)}>
+              Delete
+            </button>
+          </>
+        }
+      >
+        <p className="m">Footfall stops quoting and booking it. Past bookings keep their price. To stop offering it for a while, turn it off instead.</p>
+        {err && <Oops>{err}</Oops>}
+      </Sheet>
+    );
 
   return (
-    <Drawer
-      title={row ? `Edit ${row.name}` : "Add to the menu"}
-      sub="The AI quotes prices only from this list — it never invents or discounts."
+    <Sheet
+      title={row ? row.name : "Add to your list"}
       onClose={onClose}
-      footer={
+      foot={
         <>
+          {err && <p className="msg wide">{err}</p>}
           {row && (
-            <button className="btn danger" onClick={remove} disabled={busy}>
+            <button type="button" className="btn o" onClick={() => setSure(true)}>
               Delete
             </button>
           )}
-          <span className="spacer" />
-          <button className="btn ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn" onClick={save} disabled={busy || !name.trim() || !price}>
+          <button type="button" className="btn" disabled={busy} onClick={save}>
             {busy ? "Saving…" : row ? "Save" : "Add"}
           </button>
         </>
       }
     >
-      <div className="choice-grid">
-        <button type="button" className={`choice ${type === "service" ? "on" : ""}`} onClick={() => setType("service")}>
-          <b>Service</b>
-          <small>Takes a time slot</small>
-        </button>
-        <button type="button" className={`choice ${type === "product" ? "on" : ""}`} onClick={() => setType("product")}>
-          <b>Product</b>
-          <small>Quoted, never booked</small>
-        </button>
-      </div>
-      <label className="field">
+      <Seg
+        label="What is it?"
+        value={type}
+        options={[
+          ["service", "Service"],
+          ["product", "Product"],
+        ]}
+        onChange={setType}
+      />
+      <p className="sm" style={{ marginTop: 8 }}>
+        {service ? "Takes a time slot, so people can book it." : "Footfall tells people the price. It can’t be booked."}
+      </p>
+      <label className="lab" htmlFor="sv-name">
         Name
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={type === "service" ? "e.g. Haircut" : "e.g. Argan oil 100 ml"} autoFocus />
       </label>
-      <label className="field">
-        Category <small>groups a long menu — Hair, Skin, Nails…</small>
-        <input list="svc-cats" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="e.g. Hair" />
-        <datalist id="svc-cats">
-          {categories.map((c) => (
-            <option key={c} value={c} />
-          ))}
-        </datalist>
-      </label>
-      <div className="two">
-        <label className="field">
-          Price (₹)
-          <input type="number" min="0" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="500" />
-        </label>
-        {type === "service" && (
-          <label className="field">
-            Duration (min)
-            <input type="number" min="5" step="5" value={duration} onChange={(e) => setDuration(e.target.value)} />
+      <input id="sv-name" className="field" autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
+      <div className="duo">
+        <div>
+          <label className="lab" htmlFor="sv-price">
+            Price in ₹
           </label>
+          <input id="sv-price" className="field n" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value.replace(/[^\d.]/g, ""))} />
+        </div>
+        {service && (
+          <div>
+            <label className="lab" htmlFor="sv-mins">
+              Minutes it takes
+            </label>
+            <input id="sv-mins" className="field n" inputMode="numeric" value={mins} onChange={(e) => setMins(e.target.value.replace(/\D/g, ""))} />
+          </div>
         )}
       </div>
-      {type === "service" && (
-        <label className="field">
-          Rebook nudge <small>days after a visit — leave blank to turn off</small>
-          <input type="number" min="1" value={rebook} onChange={(e) => setRebook(e.target.value)} placeholder="e.g. 28" />
-        </label>
+      <label className="lab" htmlFor="sv-cat">
+        Group
+      </label>
+      <input id="sv-cat" className="field" list="sv-cats" placeholder="Optional" autoComplete="off" value={category} onChange={(e) => setCategory(e.target.value)} />
+      <datalist id="sv-cats">
+        {categories.map((c) => (
+          <option key={c} value={c} />
+        ))}
+      </datalist>
+      {service && (
+        <>
+          <label className="lab" htmlFor="sv-again">
+            Invite them back after
+          </label>
+          <div className="row">
+            <input id="sv-again" className="field n" style={{ width: 96 }} inputMode="numeric" placeholder="28" value={rebook} onChange={(e) => setRebook(e.target.value.replace(/\D/g, ""))} />
+            <span className="m">days. Leave it blank for never.</span>
+          </div>
+        </>
       )}
-      {err && <p className="err">{err}</p>}
-    </Drawer>
+      {row && (
+        <div className="cv rows" style={{ marginTop: 22 }}>
+          <div>
+            <span className="grow">
+              <b>{on ? "Footfall offers this" : "Hidden from customers"}</b>
+              <br />
+              <span className="sm">Turn it off when you’re not doing it.</span>
+            </span>
+            <Switch on={on} label="Footfall offers this" onChange={setOn} />
+          </div>
+        </div>
+      )}
+    </Sheet>
   );
 }
 
 export default function ServicesPage() {
-  const { business, error } = useBusiness();
+  const { business } = useBusiness();
   const [rows, setRows] = useState<Service[] | null>(null);
-  const [filter, setFilter] = useState<"all" | "service" | "product">("all");
-  const [q, setQ] = useState("");
-  const [editing, setEditing] = useState<Service | "new" | null>(null);
-  const canEdit = business?.role !== "staff";
+  const [failed, setFailed] = useState(false);
+  const [find, setFind] = useState("");
+  const [open, setOpen] = useState<Service | "new" | null>(null);
+  const can = business?.role !== "staff";
+  const id = business?.id;
 
   const load = useCallback(() => {
-    if (!business) return;
-    api<Service[]>(`businesses/${business.id}/services`).then((r) => setRows(r.filter((s) => s.name !== "Blocked time")));
-  }, [business]);
+    if (!id) return;
+    setFailed(false);
+    api<Service[]>(`businesses/${id}/services`)
+      .then((r) => setRows(r.filter((s) => s.name !== BLOCKED)))
+      .catch(() => setFailed(true));
+  }, [id]);
   useEffect(load, [load]);
-
-  async function toggle(row: Service) {
-    setRows((rs) => rs?.map((r) => (r.id === row.id ? { ...r, is_active: !r.is_active } : r)) ?? null);
-    await api(`services/${row.id}`, { method: "PATCH", body: JSON.stringify({ is_active: !row.is_active }) }).catch(load);
-  }
-
-  if (error) return <p className="sub">Could not reach the Footfall API: {error}</p>;
 
   const all = rows ?? [];
   const categories = [...new Set(all.map((r) => r.category).filter(Boolean))] as string[];
-  const shown = all.filter((r) => (filter === "all" || r.item_type === filter) && (!q || r.name.toLowerCase().includes(q.toLowerCase())));
+  const s = find.trim().toLowerCase();
+  const shown = all.filter((r) => !s || `${r.name} ${r.category ?? ""}`.toLowerCase().includes(s));
   const groups = [...new Set(shown.map((r) => r.category ?? ""))].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+  const bookable = all.filter((r) => r.is_active && r.item_type === "service");
+  const example = bookable.find((r) => r.price_minor > 0) ?? bookable[0];
 
   return (
     <>
-      <div className="row" style={{ justifyContent: "space-between", marginBottom: 16 }}>
-        <div className="row">
-          <div className="seg">
-            {(["all", "service", "product"] as const).map((k) => (
-              <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>
-                {k === "all" ? "Everything" : k === "service" ? "Services" : "Products"}
-                <span className="faint" style={{ marginLeft: 6, fontWeight: 500 }}>
-                  {k === "all" ? all.length : all.filter((r) => r.item_type === k).length}
-                </span>
+      <Hero
+        title="Services and prices"
+        sub="Footfall quotes these, and only these. It never makes up a price."
+        actions={
+          <>
+            {all.length > 10 && <input className="field" type="search" placeholder="Find one" aria-label="Find a service" value={find} onChange={(e) => setFind(e.target.value)} />}
+            {can && all.length > 0 && (
+              <button type="button" className="btn" onClick={() => setOpen("new")}>
+                Add
               </button>
-            ))}
-          </div>
-          <div style={{ position: "relative" }}>
-            <span style={{ position: "absolute", left: 11, top: 10, color: "var(--faint)" }}>
-              <Icon name="search" size={17} />
-            </span>
-            <input placeholder="Search the menu" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 240, paddingLeft: 36 }} />
-          </div>
-        </div>
-        {canEdit && (
-          <button className="btn" onClick={() => setEditing("new")}>
-            <Icon name="plus" size={16} /> Add service
-          </button>
-        )}
-      </div>
-
-      {rows === null ? (
-        <div className="card">
-          <div className="empty">Loading…</div>
-        </div>
+            )}
+          </>
+        }
+      />
+      {failed && !rows ? (
+        <Trouble text="We couldn’t load your list. Check your internet and try again." onRetry={load} />
+      ) : !rows ? (
+        <Loading rows={5} />
       ) : all.length === 0 ? (
-        <div className="card">
-          <div className="empty">
-            <b>Your menu is empty</b>
-            Add services with prices and durations — the AI quotes and books from this list.
-          </div>
+        <div className="cv pad" style={{ maxWidth: 620 }}>
+          <h2>Nothing on your list yet</h2>
+          <p className="m" style={{ margin: "6px 0 18px" }}>Add what you do, the price, and how long it takes. Until then Footfall can’t quote or book anything.</p>
+          {can && (
+            <button type="button" className="btn" onClick={() => setOpen("new")}>
+              Add the first one
+            </button>
+          )}
         </div>
       ) : (
-        groups.map((g) => (
-          <div key={g || "_"} className="card flush">
-            <div className="card-h" style={{ margin: 0, padding: "14px 18px", borderBottom: "1px solid var(--line)" }}>
-              <h2>{g || "Uncategorised"}</h2>
-              <span className="faint" style={{ fontSize: 12.5 }}>
-                {shown.filter((r) => (r.category ?? "") === g).length} items
-              </span>
-            </div>
-            <table style={{ tableLayout: "fixed" }}>
-              <colgroup>
-                <col style={{ width: "46%" }} />
-                <col style={{ width: "18%" }} />
-                <col style={{ width: "18%" }} />
-                <col style={{ width: "18%" }} />
-              </colgroup>
-              <tbody>
+        <div className="two2">
+          <div className="stack">
+            {shown.length === 0 && <div className="cv pad m">Nothing by that name.</div>}
+            {groups.map((g) => (
+              <div key={g || "_"} className="cv rows">
+                {(g || groups.length > 1) && (
+                  <div style={{ minHeight: 50 }}>
+                    <h2>{g || "Everything else"}</h2>
+                  </div>
+                )}
                 {shown
                   .filter((r) => (r.category ?? "") === g)
-                  .map((r) => (
-                    <tr key={r.id} style={{ cursor: canEdit ? "pointer" : undefined, opacity: r.is_active ? 1 : 0.5 }} onClick={() => canEdit && setEditing(r)}>
-                      <td>
-                        <b style={{ fontWeight: 600 }}>{r.name}</b>
-                        <span className="cell-sub">
-                          {r.item_type === "product" ? "Product" : `${r.duration_minutes} min`}
-                          {r.rebook_days ? ` · rebook nudge after ${r.rebook_days} days` : ""}
+                  .map((r) => {
+                    const sub = [r.item_type === "product" ? "Product" : `${r.duration_minutes} minutes`, r.rebook_days ? `invited back after ${r.rebook_days} days` : ""].filter(Boolean).join(", ");
+                    const inner = (
+                      <>
+                        <span className={`grow ${r.is_active ? "" : "m"}`}>
+                          <b>{r.name}</b>
+                          <br />
+                          <span className="sm">{sub}</span>
                         </span>
-                      </td>
-                      <td className="num" style={{ fontWeight: 600 }}>
-                        {rupees(r.price_minor)}
-                      </td>
-                      <td>
-                        <span className={`pill ${r.item_type}`}>{r.item_type === "product" ? "Product" : "Service"}</span>
-                      </td>
-                      <td style={{ textAlign: "right" }} onClick={(e) => e.stopPropagation()}>
-                        <label className="switch" title={r.is_active ? "The AI offers this" : "Hidden from the AI"}>
-                          <input type="checkbox" checked={r.is_active} disabled={!canEdit} onChange={() => toggle(r)} />
-                          <span />
-                          <em>{r.is_active ? "Live" : "Hidden"}</em>
-                        </label>
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+                        {!r.is_active && <span className="tag">Off</span>}
+                        <b className="n">{money(r.price_minor)}</b>
+                      </>
+                    );
+                    return can ? (
+                      <button key={r.id} type="button" onClick={() => setOpen(r)}>
+                        {inner}
+                      </button>
+                    ) : (
+                      <div key={r.id}>{inner}</div>
+                    );
+                  })}
+              </div>
+            ))}
           </div>
-        ))
+          {example && (
+            <div className="stack">
+              <Talk name={example.name} minor={example.price_minor} minutes={example.duration_minutes} />
+              <p className="sm" style={{ padding: "0 4px" }}>
+                An example with your own price. The exact words change with each customer.
+              </p>
+            </div>
+          )}
+        </div>
       )}
-
-      {editing && business && (
-        <ServiceDrawer
-          businessId={business.id}
-          row={editing === "new" ? null : editing}
-          categories={categories}
-          onClose={() => setEditing(null)}
-          onDone={() => {
-            setEditing(null);
-            load();
-          }}
-        />
-      )}
+      {open && id && <ServiceSheet businessId={id} row={open === "new" ? null : open} categories={categories} onClose={() => setOpen(null)} onDone={load} />}
     </>
   );
 }

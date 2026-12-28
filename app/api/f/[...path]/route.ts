@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseConfiguredServer, supabaseServer } from "@/lib/supabase/server";
+import { sessionToken, supabaseConfiguredServer } from "@/lib/supabase/server";
 
 // Server-side proxy to the FastAPI owner API. When Supabase is configured,
 // the signed-in user's JWT is forwarded (FastAPI scopes to their
@@ -12,11 +12,7 @@ const ADMIN_KEY = process.env.FOOTFALL_ADMIN_KEY ?? "";
 export const dynamic = "force-dynamic";
 
 async function bearerToken(): Promise<string | null> {
-  if (supabaseConfiguredServer()) {
-    const supabase = await supabaseServer();
-    const { data } = await supabase.auth.getSession();
-    return data.session?.access_token ?? null;
-  }
+  if (supabaseConfiguredServer()) return sessionToken();
   return ADMIN_KEY || null;
 }
 
@@ -33,11 +29,11 @@ async function forward(req: NextRequest, params: Promise<{ path: string[] }>) {
     method: req.method,
     headers: {
       Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
+      "Content-Type": req.headers.get("content-type") ?? "application/json",
     },
   };
   if (req.method !== "GET" && req.method !== "DELETE") {
-    init.body = await req.text();
+    init.body = await req.arrayBuffer();
   }
   const resp = await fetch(url, init);
   const text = await resp.text();

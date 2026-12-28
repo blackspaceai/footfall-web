@@ -1,427 +1,371 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+/* How Footfall works for this shop: the number it answers, how it talks, and
+   where alerts go. The shop's own details are under Business. */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Hero, Ic, Loading, Sheet, Switch, Trouble, useSay } from "@/app/bx/kit";
+import { api, type Business } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
-import { TeamAccessCard } from "./team-access";
-import { AlertsCard, ListingCard, SettingsNav } from "./extra-cards";
+import { useSummary } from "@/lib/summary";
+import { PushControls } from "../alerts-sheet";
+import { phone } from "../day";
 
-type WaAccount = {
-  connected: boolean;
-  phone_number_id: string | null;
-  display_phone: string | null;
-  status: string | null;
-  missed_call_url: string | null;
-};
+type Wa = { connected: boolean; phone_number_id: string | null; display_phone: string | null; status: string | null; missed_call_url: string | null };
+type Test = { ok: boolean; detail?: string; display_phone_number?: string; verified_name?: string };
 
-function GrowCard({ acct }: { acct: WaAccount | null }) {
-  const [qrReady, setQrReady] = useState(false);
-  const digits = acct?.display_phone ? acct.display_phone.replace(/[^0-9]/g, "") : null;
-  const waLink = digits ? `https://wa.me/${digits}?text=Hi!` : null;
-
-  useEffect(() => {
-    if (!waLink) return;
-    let alive = true;
-    import("qrcode").then((QR) => {
-      const canvas = document.getElementById("grow-qr") as HTMLCanvasElement | null;
-      if (canvas && alive) {
-        QR.toCanvas(canvas, waLink, { width: 180, margin: 1, color: { dark: "#0b3d2e", light: "#ffffff" } }).then(
-          () => setQrReady(true)
-        );
-      }
-    });
-    return () => {
-      alive = false;
-    };
-  }, [waLink]);
-
-  function download() {
-    const canvas = document.getElementById("grow-qr") as HTMLCanvasElement | null;
-    if (!canvas) return;
-    const a = document.createElement("a");
-    a.download = "footfall-book-on-whatsapp-qr.png";
-    a.href = canvas.toDataURL("image/png");
-    a.click();
-  }
-
-  return (
-    <div className="card">
-      <div className="card-h">
-        <h2>Grow</h2>
-      </div>
-      {!waLink ? (
-        <p className="sub" style={{ margin: 0 }}>Connect a WhatsApp number to unlock the booking QR.</p>
-      ) : (
-        <div className="row" style={{ alignItems: "flex-start", gap: 20 }}>
-          <div style={{ textAlign: "center" }}>
-            <canvas id="grow-qr" style={{ borderRadius: 10, border: "1px solid var(--line)" }} />
-            <div>
-              <button className="btn ghost" onClick={download} disabled={!qrReady} style={{ marginTop: 8 }}>
-                Download QR
-              </button>
-            </div>
-          </div>
-          <div style={{ flex: 1, fontSize: 13.5, lineHeight: 1.6 }}>
-            <b>“Book on WhatsApp” QR</b>
-            <p style={{ color: "var(--muted)", margin: "4px 0 10px" }}>
-              Print it for the counter, shop door, or Instagram bio. One scan opens a chat with
-              your AI receptionist: <span style={{ color: "var(--emerald)", fontWeight: 700 }}>{waLink}</span>
-            </p>
-            {acct?.missed_call_url && (
-              <>
-                <b>Missed-call rescue</b>
-                <p style={{ color: "var(--muted)", margin: "4px 0 0" }}>
-                  Give this webhook URL to your telephony provider (Exotel, Knowlarity…) for
-                  unanswered calls — callers instantly get a WhatsApp from the agent:
-                </p>
-                <code style={{ display: "block", fontSize: 11, background: "var(--paper)", padding: "8px 10px", borderRadius: 8, marginTop: 6, wordBreak: "break-all" }}>
-                  {acct.missed_call_url}
-                </code>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function WhatsAppCard({ businessId }: { businessId: string }) {
-  const [acct, setAcct] = useState<WaAccount | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [phoneNumberId, setPhoneNumberId] = useState("");
-  const [wabaId, setWabaId] = useState("");
-  const [displayPhone, setDisplayPhone] = useState("");
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [msgIsError, setMsgIsError] = useState(false);
-  const [testing, setTesting] = useState(false);
-
-  const load = () =>
-    api<WaAccount>(`businesses/${businessId}/wa-account`).then((a) => {
-      setAcct(a);
-      setEditing(!a.connected);
-    });
-  useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [businessId]);
-
-  async function testConnection() {
-    setTesting(true);
-    setMsg(null);
-    try {
-      const r = await api<{
-        ok: boolean;
-        detail?: string;
-        display_phone_number?: string;
-        verified_name?: string;
-        quality_rating?: string;
-      }>(`businesses/${businessId}/wa-account/test`, { method: "POST" });
-      if (r.ok) {
-        setMsgIsError(false);
-        setMsg(
-          `Live ✓ ${r.display_phone_number ?? ""}${
-            r.verified_name ? ` · ${r.verified_name}` : ""
-          }${r.quality_rating ? ` · quality ${r.quality_rating}` : ""}`
-        );
-      } else {
-        setMsgIsError(true);
-        setMsg(r.detail ?? "Connection test failed.");
-      }
-    } catch (e) {
-      setMsgIsError(true);
-      setMsg((e as Error).message);
-    } finally {
-      setTesting(false);
-    }
-  }
-
-  async function connect() {
-    setBusy(true);
-    setMsg(null);
-    try {
-      await api(`businesses/${businessId}/wa-account`, {
-        method: "PUT",
-        body: JSON.stringify({
-          phone_number_id: phoneNumberId.trim(),
-          access_token: token.trim(),
-          waba_id: wabaId.trim() || null,
-          display_phone: displayPhone.trim() || null,
-        }),
-      });
-      setToken("");
-      setMsgIsError(false);
-      setMsg("Connected — the agent answers this number now.");
-      load();
-    } catch (e) {
-      setMsgIsError(true);
-      setMsg((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="card">
-      <div className="card-h">
-        <h2>WhatsApp number</h2>
-      </div>
-      <p className="section-sub">The number customers message. Your AI receptionist answers it.</p>
-      {acct === null ? (
-        <div className="empty">Loading…</div>
-      ) : (
-        <>
-          {acct.connected && (
-            <p style={{ fontSize: 14, margin: "0 0 10px" }}>
-              <span className="pill confirmed">connected</span>{" "}
-              {acct.display_phone ?? "number"} · id {acct.phone_number_id}
-            </p>
-          )}
-          {!editing ? (
-            <div className="row">
-              <button className="btn ghost" onClick={() => setEditing(true)}>
-                Update connection
-              </button>
-              {acct.connected && (
-                <button className="btn ghost" onClick={testConnection} disabled={testing}>
-                  {testing ? "Testing…" : "Test connection"}
-                </button>
-              )}
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <input
-                placeholder="Phone number ID (from Meta → WhatsApp → API Setup)"
-                value={phoneNumberId}
-                onChange={(e) => setPhoneNumberId(e.target.value)}
-              />
-              <input
-                placeholder="Access token (permanent system-user token)"
-                type="password"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-              />
-              <div className="row">
-                <input
-                  placeholder="WABA ID (optional)"
-                  value={wabaId}
-                  onChange={(e) => setWabaId(e.target.value)}
-                  style={{ flex: 1 }}
-                />
-                <input
-                  placeholder="Display number (optional)"
-                  value={displayPhone}
-                  onChange={(e) => setDisplayPhone(e.target.value)}
-                  style={{ flex: 1 }}
-                />
-              </div>
-              <div className="row">
-                <button
-                  className="btn"
-                  onClick={connect}
-                  disabled={busy || !phoneNumberId.trim() || token.trim().length < 20}
-                >
-                  {acct.connected ? "Update" : "Connect"}
-                </button>
-                {acct.connected && (
-                  <button className="btn ghost" onClick={() => setEditing(false)}>
-                    Cancel
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-          {msg && (
-            <p style={{ fontSize: 13, margin: "10px 0 0", color: msgIsError ? "#b3261e" : "#0f6e42" }}>
-              {msg}
-            </p>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
-type BusinessFull = {
-  id: string;
-  name: string;
-  review_link: string | null;
-  category: string;
-  owner_wa_phone: string | null;
-  languages: string[] | null;
-  agent_notes: string | null;
-  is_live: boolean;
-};
-
-const LANGUAGE_MODES: { value: string; label: string; hint: string }[] = [
-  { value: "en,hi", label: "Match the customer", hint: "Replies in their language — Hinglish welcome" },
-  { value: "en", label: "English only", hint: "Always replies in English" },
-  { value: "hi", label: "Hindi only", hint: "Always replies in Hindi" },
-  { value: "te", label: "Telugu only", hint: "Always replies in Telugu" },
-  { value: "en,hi,te", label: "Match customer (EN/HI/TE)", hint: "Mirrors English, Hindi, or Telugu" },
+const LANGUAGES: [string, string, string][] = [
+  ["en,hi", "The customer’s own, English or Hindi", "Hinglish is fine too"],
+  ["en,hi,te", "The customer’s own, with Telugu", "English, Hindi or Telugu"],
+  ["en", "Always English", ""],
+  ["hi", "Always Hindi", ""],
+  ["te", "Always Telugu", ""],
 ];
 
-export default function SettingsPage() {
-  const { business, error } = useBusiness();
-  const [full, setFull] = useState<BusinessFull | null>(null);
-  const [acct, setAcct] = useState<WaAccount | null>(null);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [langMode, setLangMode] = useState("en,hi");
-  const [notes, setNotes] = useState("");
-  const [reviewLink, setReviewLink] = useState("");
-  const [live, setLive] = useState(true);
+function ConnectSheet({ businessId, wa, onClose, onDone }: { businessId: string; wa: Wa; onClose: () => void; onDone: () => void }) {
+  const say = useSay();
+  const [id, setId] = useState(wa.phone_number_id ?? "");
+  const [key, setKey] = useState("");
+  const [waba, setWaba] = useState("");
+  const [shown, setShown] = useState(wa.display_phone ?? "");
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-
-  const isOwner = business?.role === "owner";
-
-  useEffect(() => {
-    if (!business) return;
-    if (business.role !== "owner") {
-      setFull(null);
-      return;
-    }
-    api<WaAccount>(`businesses/${business.id}/wa-account`).then(setAcct);
-    api<BusinessFull[]>("businesses").then((rows) => {
-      const b = rows.find((r) => r.id === business.id);
-      if (!b) return;
-      setFull(b);
-      setName(b.name);
-      setPhone(b.owner_wa_phone ?? "");
-      setNotes(b.agent_notes ?? "");
-      setReviewLink(b.review_link ?? "");
-      setLive(b.is_live);
-      const joined = (b.languages ?? ["en", "hi"]).join(",");
-      setLangMode(LANGUAGE_MODES.some((m) => m.value === joined) ? joined : "en,hi");
-    });
-  }, [business]);
-
-  async function save() {
-    if (!business) return;
+  async function connect() {
     setBusy(true);
     setErr(null);
     try {
-      await api(`businesses/${business.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          name: name.trim(),
-          // Only sent when changed: a new alert number must be a verified one.
-          ...(phone.trim() !== (full?.owner_wa_phone ?? "") ? { owner_wa_phone: phone.trim() || null } : {}),
-          languages: langMode.split(","),
-          agent_notes: notes.trim() || null,
-          review_link: reviewLink.trim() || null,
-          is_live: live,
-        }),
+      await api(`businesses/${businessId}/wa-account`, {
+        method: "PUT",
+        body: JSON.stringify({ phone_number_id: id.trim(), access_token: key.trim(), waba_id: waba.trim() || null, display_phone: shown.trim() || null }),
       });
-      setSaved("Saved — the agent uses these settings on its very next reply.");
+      onDone();
+      onClose();
+      say("Connected. Press Test to check Meta agrees.");
     } catch (e) {
       setErr((e as Error).message);
-    } finally {
       setBusy(false);
     }
   }
+  return (
+    <Sheet
+      title={wa.connected ? "Change the connection" : "Connect WhatsApp"}
+      onClose={onClose}
+      foot={
+        <>
+          {err && <p className="msg wide">{err}</p>}
+          <button type="button" className="btn" disabled={busy || id.trim().length < 5 || key.trim().length < 20} onClick={connect}>
+            {busy ? "Connecting…" : "Connect"}
+          </button>
+        </>
+      }
+    >
+      <p className="m">These come from your WhatsApp Business account at Meta. Open developers.facebook.com, choose your app, then WhatsApp, then API Setup.</p>
+      <label className="lab" htmlFor="wa-shown">
+        Your WhatsApp number
+      </label>
+      <input id="wa-shown" className="field" type="tel" placeholder="+91 98765 43210" value={shown} onChange={(e) => setShown(e.target.value)} />
+      <label className="lab" htmlFor="wa-id">
+        Phone number ID
+      </label>
+      <input id="wa-id" className="field n" inputMode="numeric" autoComplete="off" value={id} onChange={(e) => setId(e.target.value)} />
+      <label className="lab" htmlFor="wa-key">
+        Access token
+      </label>
+      <input id="wa-key" className="field" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
+      <p className="sm" style={{ marginTop: 8 }}>
+        Use a permanent one. The temporary one stops working after a day.
+      </p>
+      <label className="lab" htmlFor="wa-acc">
+        WhatsApp Business account ID
+      </label>
+      <input id="wa-acc" className="field n" inputMode="numeric" autoComplete="off" placeholder="Optional" value={waba} onChange={(e) => setWaba(e.target.value)} />
+    </Sheet>
+  );
+}
 
-  if (error) return <p className="sub">Could not reach the Footfall API: {error}</p>;
-  if (business && !isOwner) {
+function WhatsApp({ businessId, wa, reload }: { businessId: string; wa: Wa; reload: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  async function test() {
+    setBusy(true);
+    setResult(null);
+    try {
+      const r = await api<Test>(`businesses/${businessId}/wa-account/test`, { method: "POST" });
+      setResult({ ok: r.ok, text: r.ok ? ["Meta says it’s working.", r.verified_name, r.display_phone_number].filter(Boolean).join(" ") : (r.detail ?? "Meta didn’t accept the connection.") });
+    } catch (e) {
+      setResult({ ok: false, text: (e as Error).message });
+    }
+    setBusy(false);
+  }
+  return (
+    <section id="whatsapp" className="cv pad">
+      <div className="ph2">
+        <h2>WhatsApp</h2>
+        <span className={`tag ${wa.connected ? "ok" : "wn"}`}>{wa.connected ? "Connected" : "Not connected"}</span>
+      </div>
+      <p className="m">{wa.connected ? `Customers write to ${wa.display_phone ? phone(wa.display_phone) : "your number"}, and Footfall answers.` : "Footfall can’t reply to anyone until your WhatsApp number is connected."}</p>
+      <div className="ac" style={{ marginTop: 14 }}>
+        {wa.connected && (
+          <button type="button" className="btn s" disabled={busy} onClick={test}>
+            {busy ? "Testing…" : "Test it"}
+          </button>
+        )}
+        <button type="button" className={`btn s ${wa.connected ? "o" : ""}`} onClick={() => setOpen(true)}>
+          {wa.connected ? "Change" : "Connect WhatsApp"}
+        </button>
+      </div>
+      {result && (
+        <p className="msg" role="status" style={result.ok ? { color: "var(--ok)" } : undefined}>
+          {result.text}
+        </p>
+      )}
+      {open && <ConnectSheet businessId={businessId} wa={wa} onClose={() => setOpen(false)} onDone={reload} />}
+    </section>
+  );
+}
+
+function BookingCode({ wa }: { wa: Wa }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const say = useSay();
+  const digits = wa.display_phone?.replace(/\D/g, "");
+  const link = digits ? `https://wa.me/${digits}?text=Hi!` : null;
+  useEffect(() => {
+    if (!link) return;
+    import("qrcode").then((QR) => canvas.current && QR.toCanvas(canvas.current, link, { width: 296, margin: 2, color: { dark: "#0a0b0c", light: "#ffffff" } }));
+  }, [link]);
+  const copy = (text: string) =>
+    navigator.clipboard.writeText(text).then(
+      () => say("Copied."),
+      () => say("Your browser didn’t allow copying.", { bad: true }),
+    );
+  if (!link) return null;
+  return (
+    <>
+      <section className="cv pad qr">
+        <canvas ref={canvas} aria-label="A code that opens a WhatsApp chat with you" />
+        <div>
+          <h2>Your booking code</h2>
+          <p className="m" style={{ margin: "6px 0 14px" }}>
+            Put it on the counter or the door. People scan it to start a chat with you.
+          </p>
+          <div className="ac">
+            <button
+              type="button"
+              className="btn s"
+              onClick={() => {
+                const a = document.createElement("a");
+                a.download = "book-on-whatsapp.png";
+                a.href = canvas.current!.toDataURL("image/png");
+                a.click();
+              }}
+            >
+              Download
+            </button>
+            <button type="button" className="btn o s" onClick={() => copy(link)}>
+              Copy link
+            </button>
+          </div>
+        </div>
+      </section>
+      {wa.missed_call_url && (
+        <section className="cv pad">
+          <h2>Missed calls</h2>
+          <p className="m" style={{ margin: "6px 0 14px" }}>
+            Footfall can message people whose call you missed. Give this address to your phone company, such as Exotel or Knowlarity, for unanswered calls.
+          </p>
+          <button type="button" className="btn o s" onClick={() => copy(wa.missed_call_url!)}>
+            Copy the address
+          </button>
+        </section>
+      )}
+    </>
+  );
+}
+
+type Field = "languages" | "agent_notes" | "review_link" | "owner_wa_phone";
+
+function EditSheet({ business, field, onClose, onDone }: { business: Business; field: Field; onClose: () => void; onDone: () => void }) {
+  const say = useSay();
+  const lang = (business.languages ?? ["en", "hi"]).join(",");
+  const [v, setV] = useState(field === "languages" ? lang : field === "owner_wa_phone" ? phone(business[field]) : (business[field] ?? ""));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const title = { languages: "Which language?", agent_notes: "What should Footfall know?", review_link: "Google review link", owner_wa_phone: "Your alert number" }[field];
+  async function save() {
+    const text = v.trim();
+    if (field === "review_link" && text && !/^https:\/\/\S+\.\S+/.test(text)) return setErr("Paste the whole link, starting with https://");
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(`businesses/${business.id}`, { method: "PATCH", body: JSON.stringify({ [field]: field === "languages" ? text.split(",") : text || null }) });
+      onDone();
+      onClose();
+      say("Saved. Footfall uses it from the next message.");
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  }
+  return (
+    <Sheet
+      title={title}
+      onClose={onClose}
+      foot={
+        <>
+          {err && <p className="msg wide">{err}</p>}
+          <button type="button" className="btn" disabled={busy} onClick={save}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+        </>
+      }
+    >
+      {field === "languages" && (
+        <div className="stack" role="group" aria-label={title}>
+          {LANGUAGES.map(([key, name, hint]) => (
+            <button key={key} type="button" className={`pick ${v === key ? "on" : ""}`} aria-pressed={v === key} onClick={() => setV(key)}>
+              <span className="grow">
+                <b>{name}</b>
+                {hint && (
+                  <>
+                    <br />
+                    <span className="sm">{hint}</span>
+                  </>
+                )}
+              </span>
+              {v === key && <Ic name="tick" weight={2.2} />}
+            </button>
+          ))}
+        </div>
+      )}
+      {field === "agent_notes" && (
+        <>
+          <p className="m" style={{ marginBottom: 14 }}>
+            Parking, which floor, how to pay, house rules. Footfall uses it when customers ask.
+          </p>
+          <textarea className="field" rows={7} aria-label={title} placeholder="We’re on the first floor. Parking is behind the building. UPI and cards are fine." value={v} onChange={(e) => setV(e.target.value)} />
+        </>
+      )}
+      {field === "review_link" && (
+        <>
+          <p className="m" style={{ marginBottom: 14 }}>
+            Footfall sends it about two hours after someone comes in, asking for a review. Leave it empty to not ask.
+          </p>
+          <input className="field" type="url" aria-label={title} placeholder="https://g.page/r/…/review" value={v} onChange={(e) => setV(e.target.value)} />
+        </>
+      )}
+      {field === "owner_wa_phone" && (
+        <>
+          <p className="m" style={{ marginBottom: 14 }}>
+            New bookings and the day’s summary go to this WhatsApp number.
+          </p>
+          <input className="field" type="tel" aria-label={title} placeholder="98765 43210" value={v} onChange={(e) => setV(e.target.value)} />
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+export default function SettingsPage() {
+  const { business, refresh } = useBusiness();
+  const { reload } = useSummary();
+  const say = useSay();
+  const [wa, setWa] = useState<Wa | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [edit, setEdit] = useState<Field | null>(null);
+  const [busy, setBusy] = useState(false);
+  const id = business?.id;
+  const owner = business?.role === "owner";
+
+  const load = useCallback(() => {
+    if (!id || !owner) return;
+    setFailed(false);
+    api<Wa>(`businesses/${id}/wa-account`).then(setWa).catch(() => setFailed(true));
+  }, [id, owner]);
+  useEffect(load, [load]);
+  // A link to one card: it isn't there until the page has loaded.
+  const ready = !!wa;
+  useEffect(() => {
+    if (ready && window.location.hash) document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: "center" });
+  }, [ready]);
+
+  if (!business) return null;
+  if (!owner)
     return (
       <>
-        <h1>Settings</h1>
-        <div className="db-card" style={{ maxWidth: 640 }}>
-          <p style={{ margin: 0 }}>
-            You&apos;re on {business.name}&apos;s team as a <b>{business.role}</b>. The WhatsApp
-            number, agent settings and who has access are managed by the owner.
-          </p>
-        </div>
+        <Hero title="Settings" />
+        <div className="cv pad m">Only the owner can change these.</div>
       </>
     );
+
+  async function live(is_live: boolean) {
+    setBusy(true);
+    try {
+      await api(`businesses/${id}`, { method: "PATCH", body: JSON.stringify({ is_live }) });
+      refresh();
+      reload();
+      say(is_live ? "Footfall is answering again." : "Paused. Messages are saved, and nobody gets a reply.");
+    } catch (e) {
+      say((e as Error).message, { bad: true });
+    }
+    setBusy(false);
   }
-  if (!full) return <p className="sub">Loading…</p>;
+  const lang = (business.languages ?? ["en", "hi"]).join(",");
+  const rows: [Field, string, string][] = [
+    ["languages", "Language", LANGUAGES.find((l) => l[0] === lang)?.[1] ?? LANGUAGES[0][1]],
+    ["agent_notes", "What it should know", business.agent_notes || "Parking, payment, house rules"],
+    ["review_link", "Ask for Google reviews", business.review_link ? "Two hours after a visit" : "Off. Add your review link"],
+    ["owner_wa_phone", "Alerts on WhatsApp", business.owner_wa_phone ? phone(business.owner_wa_phone) : "Off. Add your number"],
+  ];
 
   return (
-    <div className="set-grid">
-      <SettingsNav />
-      <div style={{ maxWidth: 780, minWidth: 0 }}>
-        <section id="receptionist" className="card">
-          <div className="card-h">
-            <h2>Receptionist</h2>
-            <span className="spacer" />
-            <label className="switch">
-              <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />
-              <span />
-              <em>{live ? "Answering" : "Paused"}</em>
-            </label>
-          </div>
-          <p className="section-sub">
-            How your AI receptionist behaves. Paused = messages are still saved, but nobody replies.
-          </p>
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            <div className="two" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-              <label className="field">
-                Business name
-                <input value={name} onChange={(e) => setName(e.target.value)} />
-              </label>
-              <label className="field">
-                Your WhatsApp for alerts &amp; digests
-                <input placeholder="91XXXXXXXXXX" value={phone} onChange={(e) => setPhone(e.target.value)} />
-              </label>
-            </div>
-            <div className="field" style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 12.5, fontWeight: 600, color: "var(--ink-2)" }}>
-              Reply language
-              <div className="choice-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))" }}>
-                {LANGUAGE_MODES.map((m) => (
-                  <button
-                    key={m.value}
-                    type="button"
-                    className={`choice ${langMode === m.value ? "on" : ""}`}
-                    onClick={() => {
-                      setLangMode(m.value);
-                      setSaved(null);
-                    }}
-                  >
-                    <b>{m.label}</b>
-                    <small>{m.hint}</small>
-                  </button>
-                ))}
+    <>
+      <Hero title="Settings" sub="Changes work from the next message on." />
+      {failed && !wa ? (
+        <Trouble text="We couldn’t load your settings. Check your internet and try again." onRetry={load} />
+      ) : !wa ? (
+        <Loading rows={5} />
+      ) : (
+        <div className="two2">
+          <div className="stack">
+            <WhatsApp
+              businessId={business.id}
+              wa={wa}
+              reload={() => {
+                load();
+                reload();
+              }}
+            />
+            <section className="cv rows">
+              <div>
+                <span className="grow">
+                  <b>{business.is_live ? "Footfall is answering" : "Footfall is paused"}</b>
+                  <br />
+                  <span className="sm">{business.is_live ? "Pause it and messages are only saved." : "Messages are saved. Nobody gets a reply."}</span>
+                </span>
+                <Switch on={business.is_live} disabled={busy} label="Footfall is answering" onChange={live} />
               </div>
-            </div>
-            <label className="field">
-              Notes for the receptionist <small>address, parking, UPI id, house rules — anything it should know</small>
-              <textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. We're on the 1st floor above Café Coffee Day. UPI: blush@okhdfc. No walk-ins after 7:30 PM." />
-            </label>
-            <label className="field">
-              Google review link <small>customers get it 2 hours after a visit</small>
-              <input placeholder="https://g.page/r/…/review" value={reviewLink} onChange={(e) => setReviewLink(e.target.value)} />
-            </label>
-            <div className="row">
-              <button className="btn" onClick={save} disabled={busy || !name.trim()}>
-                {busy ? "Saving…" : "Save changes"}
-              </button>
-              {saved && <span style={{ color: "var(--emerald-dark)", fontSize: 13 }}>{saved}</span>}
-              {err && <span style={{ color: "var(--danger)", fontSize: 13 }}>{err}</span>}
-            </div>
+              {rows.map(([field, name, now]) => (
+                <button key={field} type="button" onClick={() => setEdit(field)}>
+                  <span className="grow">
+                    <b>{name}</b>
+                    <span className="sm one">{now}</span>
+                  </span>
+                  <Ic name="next" size={18} />
+                </button>
+              ))}
+            </section>
           </div>
-        </section>
-
-        <section id="whatsapp">
-          <WhatsAppCard businessId={full.id} />
-        </section>
-        <section id="listing">
-          <ListingCard />
-        </section>
-        <section id="team-access">
-          <TeamAccessCard businessId={full.id} />
-        </section>
-        <section id="alerts">
-          <AlertsCard />
-        </section>
-        <section id="grow">
-          <GrowCard acct={acct} />
-        </section>
-      </div>
-    </div>
+          <div className="stack">
+            <section id="alerts" className="cv pad">
+              <h2 style={{ marginBottom: 6 }}>Notifications on this device</h2>
+              <PushControls />
+            </section>
+            <BookingCode wa={wa} />
+          </div>
+        </div>
+      )}
+      {edit && <EditSheet business={business} field={edit} onClose={() => setEdit(null)} onDone={refresh} />}
+    </>
   );
 }
