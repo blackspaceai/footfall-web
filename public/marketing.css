@@ -187,7 +187,13 @@ body{margin:0;background:#07281d;font-family:'Bricolage Grotesque',sans-serif;ov
   [data-dc-tpl="25"] { font-size: 40px !important; }
   [data-dc-tpl="128"] { font-size: 54px !important; }
   [style*="font-size: 44px"] { font-size: 29px !important; }
-  [data-dc-tpl="14"], [data-dc-tpl="15"], [data-dc-tpl="16"] { display: none !important; }
+  [data-dc-tpl="14"], [data-dc-tpl="14b"], [data-dc-tpl="15"], [data-dc-tpl="16"] { display: none !important; }
+  /* The top bar on a phone: the name, Sign in and Start free, each on one line. */
+  [data-dc-tpl="6"] { padding: 10px 22px !important; }
+  [data-dc-tpl="13"] { gap: 20px !important; white-space: nowrap; }
+  [data-dc-tpl="16b"], [data-dc-tpl="17"] { display: inline-flex; align-items: center; min-height: 44px; font-size: 14.5px !important; }
+  [data-dc-tpl="17"] { padding: 0 20px !important; }
+  .hz-badge { font-size: 11.5px !important; padding: 8px 14px !important; text-wrap: balance; }
   [data-dc-tpl="136"], [data-dc-tpl="232"] { flex-direction: column !important; align-items: center !important; }
   [data-dc-tpl="136"] > div, [data-dc-tpl="232"] > div { width: 100% !important; max-width: 420px !important; }
   [data-dc-tpl="203"] { grid-template-columns: 1fr 1fr !important; }
