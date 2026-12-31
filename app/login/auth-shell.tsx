@@ -4,14 +4,13 @@ import Link from "next/link";
 import { Split } from "@/app/bx/kit";
 
 /** Sign-in, "new password" and Start free: the form low on the left, the
- *  picture beside it. A `tall` form reaches up over the picture on a phone, so
- *  the picture is darker there. */
-export function AuthShell({ title, sub, tall, children }: { title: string; sub: string; tall?: boolean; children: React.ReactNode }) {
+ *  picture beside it, or above it on a phone. */
+export function AuthShell({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
   return (
     <Split
       low
-      mood={tall ? "set" : "sign"}
-      photo="/bx/stage.webp"
+      mood="sign"
+      photo="/bx/evening.webp"
       stage={
         <>
           <div className="huge">We make busy people less busy</div>

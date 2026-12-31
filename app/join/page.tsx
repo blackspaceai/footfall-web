@@ -75,7 +75,6 @@ export default function JoinPage() {
 
   return (
     <AuthShell
-      tall
       title="Start free"
       sub="Footfall answers your customers on WhatsApp and books them in. 14 days free, no card. We set it up for you."
     >

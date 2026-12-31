@@ -445,3 +445,18 @@ html:has(.bx) {background:#0a0b0c}
   .bx .hd.has .lv:not(.off)>span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .bx .hd.has .st>.btn {display:none}
 }
+
+/* Signing in: the picture has its own side, clear of the form and above the
+   big words. On a phone it fills the top, and the form brings its own dark
+   ground with it, so a longer form never has words on top of the picture. */
+@media(max-width:899px) {
+  .bx .bg.sign img {height:44vh;height:44svh;object-position:50% 78%}
+  .bx .bg.sign:not(.plain)::after {background:linear-gradient(#08090a73,#08090a00 16%,#0a0b0c00 28%,#0a0b0c 43.5%)}
+  .bx .bg.sign:not(.plain)~main .logo {position:relative;z-index:1}
+  .bx .bg.sign:not(.plain)~main .logo+div {position:relative;isolation:isolate}
+  .bx .bg.sign:not(.plain)~main .logo+div::before {content:'';position:absolute;inset:-64px -22px 0;z-index:-1;background:linear-gradient(#0a0b0c00,#0a0b0cd9 58px,#0a0b0c 104px)}
+}
+@media(min-width:900px) {
+  .bx .bg.sign:not(.plain) img {left:max(440px,36%);width:calc(100% - max(440px,36%));top:-16%;height:120%;object-position:46% 50%}
+  .bx .bg.sign:not(.plain)::after {background:linear-gradient(90deg,#0a0b0c max(440px,36%),#0a0b0c00 calc(max(440px,36%) + 16%)),linear-gradient(#0000 38%,#0a0b0cd9 88%)}
+}
