@@ -17,7 +17,7 @@ export default function PrivacyPage() {
         <Link href="/" style={{ color: "#0f6e56", fontWeight: 700, textDecoration: "none" }}>← Footfall</Link>
       </p>
       <h1 style={S.h1}>Privacy Policy</h1>
-      <p style={S.muted}>Footfall, a product of BlackSpace AI · Last updated 22 July 2026</p>
+      <p style={S.muted}>Footfall, a product of BlackSpace AI · Last updated 1 January 2027</p>
 
       <h2 style={S.h2}>Who we are</h2>
       <p>
@@ -31,7 +31,7 @@ export default function PrivacyPage() {
       <h2 style={S.h2}>What we collect</h2>
       <p>
         <b>From Businesses:</b> account email, business name and category, team member names,
-        services and prices, opening hours, and a WhatsApp Business phone number connection.
+        services and prices, opening hours, address, website, a short description, and a WhatsApp Business phone number connection.
         <br />
         <b>From End Customers:</b> the WhatsApp phone number and profile name, the content of
         messages sent to the Business&rsquo;s number, and booking details (service, date, time).
@@ -61,6 +61,12 @@ export default function PrivacyPage() {
         We do not sell personal data. End Customer conversations and bookings are visible to the
         Business they contacted. We share data only with the processors named above, as needed to
         run the service, or where the law requires.
+      </p>
+      <p>
+        If the owner says their shop is also in Orbit, our product for making posts, the two share
+        that shop&rsquo;s name, kind, address, opening hours, website, description, services and
+        prices. End Customers, conversations and bookings are not part of it. The owner can stop
+        sharing at any time on the Business page.
       </p>
 
       <h2 style={S.h2}>Retention &amp; deletion</h2>

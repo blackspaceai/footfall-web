@@ -5,54 +5,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Av, Hero, Ic, Loading, Sheet, Switch, Trouble, clock, useSay } from "@/app/bx/kit";
+import { DAY_NAMES, type Day, type DayHours, DaysEditor, toDays, toRows, wrongHours } from "@/app/bx/shop";
 import { api } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
 import { useBookings } from "../booking-sheets";
 import { type Booking, type Staff, isBlock, minutes, some, useShopTime } from "../day";
 
-type HoursRow = { weekday: number; opens_at: string; closes_at: string };
-type Day = { open: boolean; opens_at: string; closes_at: string };
-const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-
-const toDays = (rows: HoursRow[]): Day[] =>
-  DAYS.map((_, i) => {
-    const r = rows.find((x) => x.weekday === i);
-    return r ? { open: true, opens_at: r.opens_at, closes_at: r.closes_at } : { open: false, opens_at: "10:00", closes_at: "20:00" };
-  });
-const toRows = (days: Day[]): HoursRow[] => days.flatMap((d, weekday) => (d.open ? [{ weekday, opens_at: d.opens_at, closes_at: d.closes_at }] : []));
-const wrong = (days: Day[]) => {
-  const i = days.findIndex((d) => d.open && !(d.opens_at < d.closes_at));
-  return i < 0 ? null : `${DAYS[i]}: the closing time has to be after the opening time.`;
-};
+type HoursRow = DayHours;
+const DAYS = DAY_NAMES;
+const wrong = (days: Day[]) => wrongHours(toRows(days));
 const span = (d: { opens_at: string; closes_at: string }) => `${clock(minutes(d.opens_at))} to ${clock(minutes(d.closes_at))}`;
-
-function DaysEditor({ days, onChange, closedWord }: { days: Day[]; onChange: (d: Day[]) => void; closedWord: string }) {
-  const set = (i: number, p: Partial<Day>) => onChange(days.map((d, j) => (j === i ? { ...d, ...p } : d)));
-  return (
-    <>
-      <div className="cv rows">
-        {days.map((d, i) => (
-          <div key={i} className="hday">
-            <b>{DAYS[i]}</b>
-            {d.open ? (
-              <span className="row times">
-                <input className="field" type="time" aria-label={`${DAYS[i]} from`} value={d.opens_at} onChange={(e) => e.target.value && set(i, { opens_at: e.target.value })} />
-                <span className="m">to</span>
-                <input className="field" type="time" aria-label={`${DAYS[i]} until`} value={d.closes_at} onChange={(e) => e.target.value && set(i, { closes_at: e.target.value })} />
-              </span>
-            ) : (
-              <span className="m">{closedWord}</span>
-            )}
-            <Switch on={d.open} label={`${DAYS[i]} open`} onChange={(open) => set(i, { open })} />
-          </div>
-        ))}
-      </div>
-      <button type="button" className="lk" style={{ marginTop: 6 }} onClick={() => onChange(days.map(() => ({ ...days[0] })))}>
-        Make every day like Monday
-      </button>
-    </>
-  );
-}
 
 function HoursSheet({ rows, businessId, onClose, onDone }: { rows: HoursRow[]; businessId: string; onClose: () => void; onDone: () => void }) {
   const say = useSay();

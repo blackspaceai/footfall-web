@@ -5,8 +5,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DEFAULT_ACCENT, Hero, Ic, JOB, Mark, NAME, Seg, Sheet, Swatches, useSay } from "@/app/bx/kit";
+import { SHOP_KINDS, SameShop, SharedWith, hoursWords, kindWords } from "@/app/bx/shop";
 import { api, ApiError, type Business, type Me } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
+import { type Shop, useShop } from "@/lib/shop";
 import { orbitPage, useSummary } from "@/lib/summary";
 import { phone } from "../day";
 import { FindListing, type Listing, useSearchId } from "../google-listing";
@@ -15,12 +17,6 @@ type Role = "manager" | "staff";
 type Member = { id: string; phone: string | null; role: Role; status: string };
 type Request = { id: string; requester_phone: string | null; message: string | null; created_at: string };
 
-const KINDS: [string, string][] = [
-  ["clinic", "Clinic or dentist"],
-  ["salon", "Salon or spa"],
-  ["gym", "Gym or studio"],
-  ["other", "Something else"],
-];
 const PLAN: Record<string, string> = { trial: "Free trial" };
 const DOES: Record<Role, string> = { staff: "Bookings, messages and customers", manager: "Also services, prices, team and results" };
 
@@ -293,17 +289,19 @@ function People({ business, account }: { business: Business; account: Me | null 
   );
 }
 
-function DetailsSheet({ business, onClose, onDone }: { business: Business; onClose: () => void; onDone: () => void }) {
+function DetailsSheet({ business, shared, onClose, onDone }: { business: Business; shared: boolean; onClose: () => void; onDone: () => void }) {
   const say = useSay();
-  const [name, setName] = useState(business.name);
-  const [kind, setKind] = useState(business.category);
+  const [form, setForm] = useState({ name: business.name, category: business.category, address: business.address ?? "", website: business.website ?? "", about: business.about ?? "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const set = (field: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [field]: e.target.value }));
+  const kind = form.category === "spa" ? "salon" : form.category;
   async function save() {
-    if (!name.trim()) return setErr("Your shop needs a name.");
+    if (!form.name.trim()) return setErr("Your shop needs a name.");
     setBusy(true);
+    setErr(null);
     try {
-      await api(`businesses/${business.id}`, { method: "PATCH", body: JSON.stringify({ name: name.trim(), category: kind }) });
+      await api(`businesses/${business.id}`, { method: "PATCH", body: JSON.stringify(form) });
       onDone();
       onClose();
       say("Saved.");
@@ -325,22 +323,74 @@ function DetailsSheet({ business, onClose, onDone }: { business: Business; onClo
         </>
       }
     >
-      <label className="lab" htmlFor="bz-name" style={{ marginTop: 6 }}>
+      <p className="m">Footfall tells customers these when they ask.{shared ? " Orbit uses them for your posts." : ""}</p>
+      <label className="lab" htmlFor="bz-name">
         Name
       </label>
-      <input id="bz-name" className="field" value={name} onChange={(e) => setName(e.target.value)} />
-      <p className="sm" style={{ marginTop: 8 }}>
-        Footfall says this name to customers.
-      </p>
+      <input id="bz-name" className="field" autoComplete="organization" maxLength={120} value={form.name} onChange={set("name")} />
       <span className="lab">What kind of place</span>
       <div className="chips">
-        {(KINDS.some((k) => k[0] === kind) ? KINDS : [...KINDS, [kind, kind[0].toUpperCase() + kind.slice(1)] as [string, string]]).map(([k, label]) => (
-          <button key={k} type="button" className={`chip ${k === kind ? "on" : ""}`} aria-pressed={k === kind} onClick={() => setKind(k)}>
+        {(SHOP_KINDS.some(([k]) => k === kind) ? SHOP_KINDS : [...SHOP_KINDS, [kind, kindWords(kind)] as [string, string]]).map(([k, label]) => (
+          <button key={k} type="button" className={`chip ${k === kind ? "on" : ""}`} aria-pressed={k === kind} onClick={() => setForm((f) => ({ ...f, category: k }))}>
             {label}
           </button>
         ))}
       </div>
+      <label className="lab" htmlFor="bz-address">
+        Address
+      </label>
+      <textarea id="bz-address" className="field" rows={2} maxLength={400} placeholder="Shop number, street, area and city" value={form.address} onChange={set("address")} />
+      <label className="lab" htmlFor="bz-site">
+        Website
+      </label>
+      <input id="bz-site" className="field" inputMode="url" autoCapitalize="none" maxLength={255} placeholder="yourshop.com" value={form.website} onChange={set("website")} />
+      <label className="lab" htmlFor="bz-about">
+        What people should know
+      </label>
+      <textarea id="bz-about" className="field" rows={4} maxLength={4000} placeholder="What you do, what you’re known for, parking, which floor" value={form.about} onChange={set("about")} />
     </Sheet>
+  );
+}
+
+/** What the shop is, in the same words Orbit has. */
+function Details({ business, shop, owner, onChange }: { business: Business; shop: Shop | null; owner: boolean; onChange: () => void }) {
+  const hours = shop && (hoursWords(shop.facts.hours) ?? "Not set yet");
+  const rows: [string, React.ReactNode][] = [
+    ["Type", kindWords(business.category)],
+    ["Address", business.address],
+    ["Website", business.website?.replace(/^https?:\/\//, "")],
+  ];
+  return (
+    <>
+      <div className="ph2">
+        <h2>Business details</h2>
+        {owner && (
+          <button type="button" className="btn o s" onClick={onChange}>
+            Change
+          </button>
+        )}
+      </div>
+      {business.about && <p className="four-lines" style={{ margin: "0 0 14px", color: "#ffffffd9" }}>{business.about}</p>}
+      {rows
+        .filter(([, v]) => v)
+        .map(([k, v]) => (
+          <div key={k} className="kv">
+            <span className="m">{k}</span>
+            <span className="val">{v}</span>
+          </div>
+        ))}
+      <div className="kv">
+        <span className="m">Open</span>
+        <span className="val">
+          {hours ?? "…"}
+          {business.role !== "staff" && (
+            <a className="sm" href="/dashboard/team">
+              <span className="ul">Change in Team and hours</span>
+            </a>
+          )}
+        </span>
+      </div>
+    </>
   );
 }
 
@@ -427,17 +477,26 @@ export default function BusinessPage() {
   const { orbit } = useSummary();
   const [me, setMe] = useState<Me | null>(null);
   const [open, setOpen] = useState<"details" | "listing" | null>(null);
+  const { shop, others, load, same, different, stop } = useShop(business?.id, business?.role === "owner");
   useEffect(() => {
     api<Me>("me").then(setMe).catch(() => {});
   }, []);
   if (!business) return null;
   const owner = business.role === "owner";
-  const kind = KINDS.find((k) => k[0] === business.category)?.[1] ?? business.category;
+  const asked = others.filter((o) => !shop?.not_same_as.includes(o.id));
+  const shared = {
+    here: "footfall" as const,
+    onSame: async (...args: Parameters<typeof same>) => {
+      await same(...args);
+      refresh();
+    },
+    onDifferent: different,
+  };
   const google = business.google_place_id ? { verified: "Linked and confirmed", pending_review: "Linked. We’re checking it’s yours", unverified: "Linked" }[business.verification_status] : me?.places_available ? "Not linked yet" : "Not linked";
 
   return (
     <>
-      <Hero title={business.name} sub={business.place_address ?? kind} />
+      <Hero title={business.name} sub={business.address ?? kindWords(business.category)} />
       <div className="two2">
         <div className="stack">
           <section className="cv rows">
@@ -479,17 +538,14 @@ export default function BusinessPage() {
               </a>
             )}
           </section>
+          {owner && shop && !shop.link && asked.length > 0 && <SameShop {...shared} mine={shop.facts} others={asked} />}
+          <section className="cv pad">
+            <Details business={business} shop={shop} owner={owner} onChange={() => setOpen("details")} />
+            {shop?.link && <SharedWith there="orbit" name={shop.link.workspace_name} waiting={shop.link.waiting} onStop={owner ? stop : undefined} />}
+            {owner && shop && !shop.link && others.length > 0 && !asked.length && <SameShop {...shared} quiet mine={shop.facts} others={others} />}
+          </section>
           {owner ? (
             <section className="cv rows">
-              <button type="button" onClick={() => setOpen("details")}>
-                <span className="grow">
-                  <b>Name and kind of place</b>
-                  <span className="sm one">
-                    {business.name}, {kind.toLowerCase()}
-                  </span>
-                </span>
-                <Ic name="next" size={18} />
-              </button>
               {business.google_place_id || !me?.places_available ? (
                 <div>
                   <span className="grow">
@@ -518,7 +574,17 @@ export default function BusinessPage() {
           </div>
         )}
       </div>
-      {open === "details" && <DetailsSheet business={business} onClose={() => setOpen(null)} onDone={refresh} />}
+      {open === "details" && (
+        <DetailsSheet
+          business={business}
+          shared={!!shop?.link}
+          onClose={() => setOpen(null)}
+          onDone={() => {
+            refresh();
+            load();
+          }}
+        />
+      )}
       {open === "listing" && <ListingSheet business={business} onClose={() => setOpen(null)} onDone={refresh} />}
     </>
   );

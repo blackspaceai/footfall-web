@@ -5,9 +5,11 @@
    its owner to let them in, or tells us it's theirs. */
 
 import { useCallback, useEffect, useState } from "react";
-import { Ic, Split, Trouble, clock, Oops } from "@/app/bx/kit";
+import { Ic, Mark, Split, Trouble, clock, Oops } from "@/app/bx/kit";
+import { type DayHours, type Day, DaysEditor, type OtherShop, SHOP_KINDS, kindWords, toDays, toRows, wrongHours } from "@/app/bx/shop";
 import { api, ApiError, createBusiness, type Business, type Me } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
+import { orbitShops, sameShop } from "@/lib/shop";
 import { oldLoginConfigured, oldLoginToken } from "@/lib/supabase/client";
 import { minutes as toMinutes, phone as fmt } from "./day";
 import { FindListing, type Listing, useSearchId } from "./google-listing";
@@ -18,12 +20,6 @@ type Match = { business_id: string; name: string };
 type Claim = { id: string; business_name: string | null; kind: string; status: string };
 type Line = { name: string; minutes: string; price: string };
 
-const KINDS: [string, string][] = [
-  ["clinic", "Clinic or dentist"],
-  ["salon", "Salon or spa"],
-  ["gym", "Gym or studio"],
-  ["other", "Something else"],
-];
 /* Names and lengths to start from. Never a price: that's theirs to say. */
 const USUAL: Record<string, [string, number][]> = {
   clinic: [
@@ -40,6 +36,13 @@ const USUAL: Record<string, [string, number][]> = {
     ["Trial session", 60],
     ["Personal training", 60],
     ["Group class", 60],
+  ],
+  cafe: [["Table booking", 90]],
+  shop: [["Visit to the shop", 30]],
+  property: [["Site visit", 60]],
+  services: [
+    ["Consultation", 30],
+    ["Home visit", 60],
   ],
   other: [
     ["Consultation", 30],
@@ -158,7 +161,7 @@ function AlreadyHere({ id, name, onSent }: { id: string; name: string; onSent: (
 
 /* ---------- find the shop ---------- */
 
-function FindStep({ me, onNamed, onMade, onSent }: { me: Me; onNamed: (name: string) => void; onMade: (b: Business) => void; onSent: (kind: "join" | "dispute") => void }) {
+function FindStep({ me, orbit, onNamed, onMade, onSent }: { me: Me; orbit: OtherShop[]; onNamed: (name: string) => void; onMade: (b: Business, from: OtherShop | null) => void; onSent: (kind: "join" | "dispute") => void }) {
   const session = useSearchId();
   const [typed, setTyped] = useState(!me.places_available);
   const [found, setFound] = useState<Listing | null>(null);
@@ -166,6 +169,8 @@ function FindStep({ me, onNamed, onMade, onSent }: { me: Me; onNamed: (name: str
   const [pin, setPin] = useState("");
   const [kind, setKind] = useState<string | null>(null);
   const [near, setNear] = useState<Match[] | null>(null);
+  // The shop in Orbit they're setting up here too: its details are filled in.
+  const [from, setFrom] = useState<OtherShop | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -180,6 +185,7 @@ function FindStep({ me, onNamed, onMade, onSent }: { me: Me; onNamed: (name: str
             ? { name: found.name, category: kind, google_place_id: found.place_id, places_session: session }
             : { name: name.trim(), category: kind, pincode: pin, confirm_distinct: different },
         ),
+        from,
       );
     } catch (e) {
       if (e instanceof ApiError && e.code === "similar_exists") setNear((e.data.matches as Match[]) ?? []);
@@ -188,11 +194,37 @@ function FindStep({ me, onNamed, onMade, onSent }: { me: Me; onNamed: (name: str
       setBusy(false);
     }
   }
+  function use(o: OtherShop) {
+    setFrom(o);
+    setName(o.facts.name ?? o.name);
+    setKind(o.facts.kind);
+    setPin(o.facts.address?.match(/\b[1-9]\d{2}\s?\d{3}\b/)?.[0].replace(/\s/, "") ?? "");
+    setTyped(true);
+    onNamed(o.facts.name ?? o.name);
+  }
+  const fromOrbit = !from && orbit.length > 0 && (
+    <section className="cv rows" style={{ marginBottom: 20 }}>
+      {orbit.slice(0, 4).map((o) => (
+        <div key={o.id}>
+          <span className="mk">
+            <Mark of="orbit" size={22} />
+          </span>
+          <span className="grow">
+            <b>{o.name}</b>
+            <span className="sm one">In Orbit already, {o.facts.address || kindWords(o.facts.kind).toLowerCase()}</span>
+          </span>
+          <button type="button" className="btn s" aria-label={`Use ${o.name}`} onClick={() => use(o)}>
+            Use it
+          </button>
+        </div>
+      ))}
+    </section>
+  );
   const kinds = (
     <>
       <span className="lab">What kind of place is it?</span>
       <div className="chips">
-        {KINDS.map(([k, label]) => (
+        {SHOP_KINDS.map(([k, label]) => (
           <button key={k} type="button" className={`chip ${kind === k ? "on" : ""}`} aria-pressed={kind === k} onClick={() => setKind(k)}>
             {label}
           </button>
@@ -264,7 +296,8 @@ function FindStep({ me, onNamed, onMade, onSent }: { me: Me; onNamed: (name: str
     return (
       <>
         <h1>Your business</h1>
-        <p className="lead">Customers see this name.</p>
+        <p className="lead">{from ? "Filled in from Orbit, and the two share these details from now on. A change here goes there too." : "Customers see this name."}</p>
+        {fromOrbit}
         <div className="stack">
           <input
             className="field"
@@ -281,7 +314,24 @@ function FindStep({ me, onNamed, onMade, onSent }: { me: Me; onNamed: (name: str
         </div>
         {kinds}
         {go(!!name.trim() && pin.length === 6)}
-        {me.places_available && (
+        {from && (
+          <button
+            type="button"
+            className="lk"
+            style={{ marginTop: 6 }}
+            onClick={() => {
+              setFrom(null);
+              setName("");
+              setPin("");
+              setKind(null);
+              setTyped(!me.places_available);
+              onNamed("");
+            }}
+          >
+            It’s a different shop
+          </button>
+        )}
+        {me.places_available && !from && (
           <button type="button" className="lk" style={{ marginTop: 6 }} onClick={() => setTyped(false)}>
             Search Google Maps instead
           </button>
@@ -291,7 +341,8 @@ function FindStep({ me, onNamed, onMade, onSent }: { me: Me; onNamed: (name: str
   return (
     <>
       <h1>Find your business</h1>
-      <p className="lead">Search the name you have on Google Maps.</p>
+      <p className="lead">{orbit.length ? "Use the one you have in Orbit, or search the name you have on Google Maps." : "Search the name you have on Google Maps."}</p>
+      {fromOrbit}
       <FindListing
         session={session}
         autoFocus
@@ -371,20 +422,24 @@ function PricesStep({ business, lines, setLines, onDone }: { business: Business;
 
 /* ---------- hours ---------- */
 
-function HoursStep({ business, onDone }: { business: Business; onDone: () => void }) {
-  const [from, setFrom] = useState("10:00");
-  const [to, setTo] = useState("20:00");
-  const [open, setOpen] = useState([0, 1, 2, 3, 4, 5]);
+function HoursStep({ business, known, onDone }: { business: Business; known: DayHours[] | null; onDone: (hours: DayHours[]) => void }) {
+  const [from, setFrom] = useState(known?.[0]?.opens_at ?? "10:00");
+  const [to, setTo] = useState(known?.[0]?.closes_at ?? "20:00");
+  const [open, setOpen] = useState(known?.map((d) => d.weekday) ?? [0, 1, 2, 3, 4, 5]);
+  // Orbit knows different times for different days: keep each one.
+  const [days, setDays] = useState<Day[] | null>(() => (known?.some((d) => d.opens_at !== known[0].opens_at || d.closes_at !== known[0].closes_at) ? toDays(known) : null));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   async function save() {
-    if (!open.length) return setErr("Pick at least one day.");
-    if (!(from < to)) return setErr("The closing time has to be after the opening time.");
+    const rows = days ? toRows(days) : open.map((weekday) => ({ weekday, opens_at: from, closes_at: to }));
+    if (!rows.length) return setErr("Pick at least one day.");
+    const bad = wrongHours(rows);
+    if (bad) return setErr(days ? bad : "The closing time has to be after the opening time.");
     setBusy(true);
     setErr(null);
     try {
-      await api(`businesses/${business.id}/hours`, { method: "PUT", body: JSON.stringify(open.map((weekday) => ({ weekday, opens_at: from, closes_at: to }))) });
-      onDone();
+      await api(`businesses/${business.id}/hours`, { method: "PUT", body: JSON.stringify(rows) });
+      onDone(rows);
     } catch (e) {
       setErr(words(e));
       setBusy(false);
@@ -393,26 +448,32 @@ function HoursStep({ business, onDone }: { business: Business; onDone: () => voi
   return (
     <>
       <h1>When are you open?</h1>
-      <p className="lead">Footfall never books outside these. Lunch breaks and odd days can wait: set them later under Team and hours.</p>
-      <div className="row">
-        <input className="field" type="time" aria-label="Opens at" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} />
-        <span className="m">to</span>
-        <input className="field" type="time" aria-label="Closes at" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} />
-      </div>
-      <span className="lab">Open on</span>
-      <div className="week7">
-        {DAYS.map((d, i) => {
-          const on = open.includes(i);
-          return (
-            <button key={d} type="button" className={`chip ${on ? "on" : ""}`} aria-pressed={on} onClick={() => setOpen(on ? open.filter((x) => x !== i) : [...open, i].sort())}>
-              {d}
-            </button>
-          );
-        })}
-      </div>
-      <p className="m" style={{ marginTop: 14 }}>
-        {open.length ? `${clock(toMinutes(from))} to ${clock(toMinutes(to))}, ${open.length === 7 ? "every day" : `closed ${DAYS.filter((_, i) => !open.includes(i)).join(", ")}`}.` : "No days picked."}
-      </p>
+      <p className="lead">{known ? "Filled in from Orbit. Check them: Footfall never books outside these." : "Footfall never books outside these. Lunch breaks and odd days can wait: set them later under Team and hours."}</p>
+      {days ? (
+        <DaysEditor days={days} onChange={setDays} />
+      ) : (
+        <>
+          <div className="row">
+            <input className="field" type="time" aria-label="Opens at" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} />
+            <span className="m">to</span>
+            <input className="field" type="time" aria-label="Closes at" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} />
+          </div>
+          <span className="lab">Open on</span>
+          <div className="week7">
+            {DAYS.map((d, i) => {
+              const on = open.includes(i);
+              return (
+                <button key={d} type="button" className={`chip ${on ? "on" : ""}`} aria-pressed={on} onClick={() => setOpen(on ? open.filter((x) => x !== i) : [...open, i].sort())}>
+                  {d}
+                </button>
+              );
+            })}
+          </div>
+          <p className="m" style={{ marginTop: 14 }}>
+            {open.length ? `${clock(toMinutes(from))} to ${clock(toMinutes(to))}, ${open.length === 7 ? "every day" : `closed ${DAYS.filter((_, i) => !open.includes(i)).join(", ")}`}.` : "No days picked."}
+          </p>
+        </>
+      )}
       {err && <Oops>{err}</Oops>}
       <button type="button" className="btn wide" style={{ marginTop: 18 }} disabled={busy} onClick={save}>
         {busy ? "Saving…" : "Continue"}
@@ -476,6 +537,8 @@ export function Setup({ account, orbitNext, onDone, onSignOut }: { account: stri
   const [name, setName] = useState("");
   const [made, setMade] = useState<Business | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
+  const [orbit, setOrbit] = useState<OtherShop[]>([]);
+  const [from, setFrom] = useState<OtherShop | null>(null);
   const [at, setAt] = useState<"prices" | "hours" | "done">("prices");
 
   const load = useCallback(() => {
@@ -484,8 +547,18 @@ export function Setup({ account, orbitNext, onDone, onSignOut }: { account: stri
     api<Claim[]>("claim-requests/mine")
       .then((rows) => setClaims(rows.filter((c) => c.status === "pending")))
       .catch(() => {});
+    orbitShops().then(setOrbit);
   }, []);
   useEffect(load, [load]);
+
+  /** Everything is said now: from here on the two share it. If Orbit doesn't
+      answer, the Business page asks later. */
+  async function share(b: Business, hours: DayHours[]) {
+    if (!from) return;
+    const { address, website, about } = from.facts;
+    await sameShop(b.id, from.id, { name: b.name, kind: b.category, address: b.address ?? address, hours, website, about }).catch(() => {});
+    refresh();
+  }
 
   const waiting = !made && (!!sent || claims.length > 0);
   // The page opens by itself once the owner lets them in.
@@ -552,7 +625,14 @@ export function Setup({ account, orbitNext, onDone, onSignOut }: { account: stri
       ) : made && at === "prices" ? (
         <PricesStep business={made} lines={lines} setLines={setLines} onDone={() => setAt("hours")} />
       ) : made && at === "hours" ? (
-        <HoursStep business={made} onDone={() => setAt("done")} />
+        <HoursStep
+          business={made}
+          known={from?.facts.hours ?? null}
+          onDone={(hours) => {
+            void share(made, hours);
+            setAt("done");
+          }}
+        />
       ) : made ? (
         <>
           <h1>That’s the setup</h1>
@@ -588,13 +668,15 @@ export function Setup({ account, orbitNext, onDone, onSignOut }: { account: stri
       ) : (
         <FindStep
           me={me}
+          orbit={orbit}
           onNamed={setName}
           onSent={(kind) => {
             setSent(kind);
             load();
           }}
-          onMade={(b) => {
+          onMade={(b, o) => {
             setMade(b);
+            setFrom(o);
             setLines((USUAL[b.category] ?? USUAL.other).map(([n, m]) => ({ name: n, minutes: String(m), price: "" })));
             select(b.id);
             refresh();

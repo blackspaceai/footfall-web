@@ -66,6 +66,10 @@ export type Business = {
   verification_status: "unverified" | "pending_review" | "verified";
   google_place_id: string | null;
   place_address: string | null;
+  /** Typed by the owner, or else the one on Google. */
+  address: string | null;
+  website: string | null;
+  about: string | null;
   review_link: string | null;
   languages: string[] | null;
   agent_notes: string | null;

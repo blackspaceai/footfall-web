@@ -19,7 +19,6 @@
 .bx .rows>a:hover {background:#ffffff0f}
 .bx .foot .msg.wide {flex:1 0 100%;margin:0}
 .bx .foot {align-items:center}
-.bx .ul {text-decoration:underline;text-underline-offset:3px;font:inherit}
 .bx .ok-t {color:var(--ok)}
 .bx .warn-t {color:var(--warn)!important}
 .bx .chip {position:relative}
@@ -28,11 +27,6 @@
 .bx .duo {display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .bx .btn.o.s .hid {width:1px}
 .bx .btn {position:relative}
-.bx .hday {display:grid!important;grid-template-columns:1fr auto;row-gap:6px}
-.bx .hday .times {grid-area:2/1/3/3;gap:8px}
-.bx .hday .times .field {width:auto;flex:1}
-.bx .hday>.sw {grid-area:1/2}
-.bx .hday>.m {grid-area:2/1/3/3}
 .bx .qr {display:flex;gap:18px;align-items:flex-start}
 .bx .qr canvas {width:128px!important;height:128px!important;border-radius:10px;flex:none}
 .bx .look {display:flex;gap:16px;align-items:center;flex-wrap:wrap}
